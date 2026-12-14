@@ -6,7 +6,7 @@ The companion watches your gameplay for eight Lucia% cues and advances LiveSplit
 
 Right-click the ZIP, choose **Extract All**, and open the extracted folder. The portable ZIP includes Python, Pillow, and English Tesseract OCR. Follow **Connect and run** below. You need LiveSplit Desktop and either OBS or a gameplay window you can share.
 
-## First-time setup for the source ZIP on Windows
+## First-time setup for the source ZIP on Windows(only needed if you do not use Portable Zip)
 
 1. Right-click the downloaded companion ZIP, choose **Extract All**, and open the extracted folder. Keep `Start.cmd` and the other files together.
 2. Install **Python 3.10 or later**. If the Python download installs the Python Install Manager, open PowerShell and run `py install 3.13`. With a traditional Python installer, enable **Add python.exe to PATH** if offered. Close and reopen PowerShell after installation. [Python for Windows](https://www.python.org/downloads/windows/)
