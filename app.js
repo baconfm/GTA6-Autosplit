@@ -1,0 +1,495 @@
+import { regions } from "./regions.js";
+import { obsMessage, digest, obsFrame } from "./obs.js";
+import { debug, resetDebugState } from "./debug.js";
+import { routeEditor } from "./route-editor.js";
+
+const $ = id => document.getElementById(id);
+const video = $("video");
+const canvas = document.createElement("canvas");
+const ctx = canvas.getContext("2d");
+const route = await request("/cues").catch(error => {
+  debug("Setup", "Could not load the route. " + error.message);
+  $("status").textContent = "Could not load the route. Restart Start.cmd and refresh.";
+  $("connect").disabled = $("start").disabled = true;
+  throw error;
+});
+const {cues} = route;
+const autoStart = $("auto-start");
+const firstDetection = $("first-detection");
+const gearTruck = $("gear-truck");
+const hudColors = $("hud-colors");
+if (!route.autoStart) {
+  autoStart.disabled = true;
+  $("settings-status").textContent = "Auto-start requires the updated companion server. Restart Start.cmd from the current folder and refresh.";
+  debug("Setup", $("settings-status").textContent);
+}
+debug("Setup", `Loaded ${cues.length} automatic cues.`);
+let stream, obs, obsSource, generation = 0, pendingScan;
+function connectionStatus(id, state, message) {
+  const indicator = $(id);
+  if (indicator.dataset.state === state && indicator.textContent === message) return;
+  indicator.dataset.state = state;
+  indicator.textContent = message;
+}
+
+async function liveStatus() {
+  const path = category.value === "auto" ? "/status?category=1" : "/status";
+  return request(path).catch(error => ({error: error.message, detail: error.detail, index: -1}));
+}
+
+function showLiveStatus(state) {
+  const phases = {NotRunning: "Timer reset", Running: "Running", Paused: "Paused", Ended: "Finished"};
+  connectionStatus("live-status", state.error ? "error" : "ok",
+    state.error ? "Unavailable · TCP 16834" : "Connected · " + (phases[state.phase] || state.phase));
+}
+
+async function checkIdleLiveSplit() {
+  if (!$("connect").disabled) {
+    const run = generation;
+    const mode = category.value;
+    const state = await liveStatus();
+    if (run === generation && mode === category.value && !$("connect").disabled) {
+      showLiveStatus(state);
+      applyAutoCategory(state);
+    }
+  }
+  setTimeout(checkIdleLiveSplit, 3000);
+}
+
+function hasTextLikeDetail() {
+  const {width, height} = canvas;
+  const pixels = ctx.getImageData(0, 0, width, height).data;
+  const light = (x, y) => {
+    const i = (y * width + x) * 4;
+    return (pixels[i] + 2 * pixels[i+1] + pixels[i+2]) / 4;
+  };
+  for (let y = 2; y < height - 2; y += 2) {
+    let edges = 0;
+    for (let x = 1; x < width - 1; x++) {
+      const current = light(x, y);
+      const previous = light(x - 1, y);
+      if (Math.max(current, previous) >= 145 && Math.abs(current - previous) >= 45 && ++edges >= 6) return true;
+    }
+  }
+  return false;
+}
+function disarm(message = "Disarmed", obsFailed = false) {
+  debug("Capture", message);
+  generation++;
+  pendingScan?.abort();
+  stream?.getTracks().forEach(track => track.stop());
+  obs?.close();
+  obs = null;
+  $("capture-label").textContent = "OBS";
+  connectionStatus("obs-status", obsFailed ? "error" : "idle", obsFailed ? "Connection failed" : "Disconnected");
+  video.srcObject = null;
+  video.hidden = true;
+  $("start").disabled = false;
+  $("connect").disabled = false;
+  $("stop").disabled = true;
+  $("snapshot").disabled = true;
+  $("status").textContent = message;
+}
+async function request(path, options) {
+  const response = await fetch(path, options);
+  const result = await response.json().catch(() => {
+    throw Error(`Invalid response from ${path} (HTTP ${response.status}).`);
+  });
+  if (!response.ok) {
+    const error = Error(result.error || `Companion request failed (HTTP ${response.status}).`);
+    error.detail = result.detail;
+    throw error;
+  }
+  return result;
+}
+let saved;
+try {
+  saved = await request("/settings");
+  if (typeof saved?.obsUrl === "string") $("obs-url").value = saved.obsUrl;
+  if (typeof saved?.obsSource === "string") $("obs-source").value = saved.obsSource;
+  if ([...hudColors.options].some(option => option.value === saved?.hudColors)) hudColors.value = saved.hudColors;
+} catch (error) {
+  debug("Settings", error.message);
+  $("settings-status").textContent = error.message;
+}
+autoStart.checked = Boolean(route.autoStart) && (saved?.autoStart ?? true) === true;
+gearTruck.checked = (saved?.gearTruck ?? true) === true;
+firstDetection.checked = (saved?.firstDetection ?? true) === true;
+const category = $("category");
+const profiles = route.profiles;
+const orders = {lucia: saved?.missionOrder, chapter1: saved?.chapter1MissionOrder};
+category.add(new Option("Auto · use LiveSplit category", "auto"));
+for (const [id, profile] of Object.entries(profiles)) category.add(new Option(profile.label, id));
+category.value = saved?.profile === "auto" || Object.hasOwn(profiles, saved?.profile) ? saved.profile : "chapter1";
+category.disabled = false;
+let editor;
+let activeProfile;
+let routeRevision = 0;
+function selectProfile(profile) {
+  activeProfile = profile;
+  routeRevision++;
+  editor = routeEditor(route, profiles[profile], orders[profile], async missionOrder => {
+    category.disabled = true;
+    try {
+      await request("/settings", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({profile, missionOrder})
+      });
+      orders[profile] = missionOrder.slice();
+      routeRevision++;
+    } finally {
+      category.disabled = false;
+    }
+  });
+  $("route-status").textContent = "";
+}
+function applyAutoCategory(state) {
+  if (category.value !== "auto") return;
+  const detected = profiles[state.profile];
+  if (detected && activeProfile !== state.profile && !category.disabled) selectProfile(state.profile);
+  const message = state.error ? "Waiting for LiveSplit to report its category."
+    : detected ? "LiveSplit category · " + detected.label
+    : (state.category || "Unknown LiveSplit category") + " · choose a category manually to arm autosplits.";
+  if ($("category-status").textContent !== message) $("category-status").textContent = message;
+}
+category.onchange = () => {
+  routeRevision++;
+  if (category.value === "auto") {
+    $("category-status").textContent = "Reading category from LiveSplit…";
+  } else {
+    selectProfile(category.value);
+    $("category-status").textContent = "Manual selection · " + profiles[category.value].label;
+  }
+};
+selectProfile(category.value === "auto" ? "lucia" : category.value);
+if (category.value !== "auto") $("category-status").textContent = "Manual selection · " + profiles[category.value].label;
+void checkIdleLiveSplit();
+$("save-settings").onclick = async () => {
+  try {
+    await request("/settings", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        obsUrl: $("obs-url").value, obsSource: $("obs-source").value, autoStart: $("auto-start").checked,
+        profile: category.value, hudColors: hudColors.value, gearTruck: gearTruck.checked,
+        firstDetection: firstDetection.checked
+      })
+    });
+    $("settings-status").textContent = "Saved to settings.json.";
+    debug("Settings", "Saved settings.");
+  } catch (error) {
+    debug("Settings", error.message);
+    $("settings-status").textContent = error.message;
+  }
+};
+async function scan(run) {
+  let scannedRevision = -1;
+  let previousTarget;
+  let previousMatch = false;
+  let previousBackupMatch = false;
+  let startedOnSkip = false;
+  let cashSeen = false;
+  let primedPosition;
+  let lastPhase;
+  let lastOcrAt = -Infinity;
+  let lastRawAt = -Infinity;
+  while (run === generation) {
+    const mode = category.value;
+    const revisionBeforeStatus = routeRevision;
+    const state = await liveStatus();
+    if (run !== generation) return;
+    if (revisionBeforeStatus !== routeRevision) continue;
+    showLiveStatus(state);
+    applyAutoCategory(state);
+    const revision = routeRevision;
+    if (mode === "auto" && (state.error || state.profile !== activeProfile)) {
+      $("status").textContent = state.error ? "Preview only · " + state.error
+        : "Preview only · waiting for a supported LiveSplit category.";
+      previousMatch = previousBackupMatch = false;
+      await new Promise(resolve => setTimeout(resolve, 220));
+      continue;
+    }
+    const order = editor.order();
+    const profile = profiles[activeProfile];
+    const fixedManual = new Map(profile.fixedManual ?? []);
+    if (scannedRevision !== revision) {
+      scannedRevision = revision;
+      previousMatch = previousBackupMatch = cashSeen = false;
+      primedPosition = undefined;
+      debug("Category", profile.label);
+      debug("Route", order.map((id, position) => id === null ? fixedManual.get(position) : route.segments[id]).join(" → "));
+    }
+    if (!state.error) lastPhase = state.phase;
+    const cueId = order[state.index];
+    const cue = cues[cueId];
+    if (!state.error && (cueId !== 0 || state.phase === "NotRunning")) cashSeen = false;
+    if (!state.error && (state.index !== primedPosition || ["NotRunning", "Ended"].includes(state.phase))) {
+      primedPosition = undefined;
+    }
+    const watchingPrologue = route.prologueSequence && state.ready && cueId === 0;
+    debug("LiveSplit", state.error ? [state.error, state.detail].filter(Boolean).join(" ")
+      : `${state.phase} · ${state.index < 0 ? "no active split" : "position " + (state.index + 1)}${cue ? " · " + cue[0] : ""}`,
+      {changeOnly: true});
+    const previewIndex = cue ? state.index : 0;
+    const watchingSkip = autoStart.checked && lastPhase === "NotRunning";
+    const backupCue = cueId === 4
+      ? {region: "boutique", scale: 2, headers: {"X-Lab-Fees": "boutique"}, label: "Boutique message"}
+      : cueId === 2 && gearTruck.checked
+        ? {region: "truck", scale: 1, headers: {"X-Gear-Up": "truck"}, label: "Get in Cal's truck"}
+        : null;
+    const prime = route.primingCues?.[cue?.[1]];
+    const watchingPrime = prime && state.index !== primedPosition;
+    const cueName = watchingPrime ? prime[1]
+      : cue?.[1] === "bucked" ? "Brian Bucked You $200" : cue?.[0];
+    const captureRegion = watchingSkip ? "skip" : watchingPrime ? prime[0] : cue ? cue[1] : cues[0][1];
+    const target = watchingSkip ? "/scan/skip" : watchingPrime ? `/scan/prime/${cue[1]}` : `/scan/${previewIndex}/${cueId ?? 0}`;
+    const canConfirm = watchingSkip ? !startedOnSkip : state.ready && !watchingPrime;
+    const singleMatch = firstDetection.checked;
+    const scanKey = `${target}:${captureRegion}`;
+    if (scanKey !== previousTarget) previousMatch = false;
+    if (scanKey !== previousTarget || !backupCue || !canConfirm) previousBackupMatch = false;
+    previousTarget = scanKey;
+    $("status").textContent = state.error ? "Preview only · " + state.error
+      : watchingSkip ? "Watching for the Skip prompt"
+      : state.phase !== "Running" ? "Preview only · waiting for LiveSplit to start or resume."
+      : !cue ? "Split manually · " + (fixedManual.get(state.index) || state.name || profile.manual[state.index - order.length]?.[0] || "active split")
+      : watchingPrologue ? (cashSeen ? "Prologue · watching for Skip or Paradise" : "Prologue · watching for Grab the cash or Paradise")
+      : "Watching for " + cueName;
+    if (obs || video.videoWidth) {
+      debug("HUD colors", hudColors.value, {changeOnly: true});
+      const scanHeaders = {"Content-Type": "image/png", "X-HUD-Colors": hudColors.value};
+      if (mode === "auto") scanHeaders["X-Expected-Profile"] = activeProfile;
+      const frameSource = obs ? await obsFrame(obs, obsSource) : video;
+      if (run !== generation) return;
+      if (revision !== routeRevision) continue;
+      const width = frameSource.videoWidth || frameSource.naturalWidth;
+      const height = frameSource.videoHeight || frameSource.naturalHeight;
+      if (watchingPrologue) {
+        const [x, y, w, h] = regions[cashSeen ? "skip" : "cash"];
+        const scale = cashSeen ? 3 : 1;
+        debug("Prologue crop", `${cashSeen ? "Skip" : "Grab the cash"} · ${width} × ${height} frame · crop at ${Math.round(x * width)}, ${Math.round(y * height)} · ${Math.round(w * width)} × ${Math.round(h * height)}`, {changeOnly: true});
+        canvas.width = Math.round(width * w * scale);
+        canvas.height = Math.round(height * h * scale);
+        ctx.drawImage(frameSource, x * width, y * height, w * width, h * height,
+          0, 0, canvas.width, canvas.height);
+        const frame = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+        if (run !== generation) return;
+        if (revision !== routeRevision) continue;
+        pendingScan = new AbortController();
+        const path = cashSeen ? `/scan/prologue/skip/${state.index}` : "/scan/prologue/cash";
+        const result = await request(path, {
+          method: "POST", headers: scanHeaders, body: frame, signal: pendingScan.signal
+        });
+        if (run !== generation) return;
+        if (revision !== routeRevision) continue;
+        if (result.split) {
+          cashSeen = previousMatch = false;
+          $("status").textContent = "Split recorded · Prologue";
+          debug("Split", `Position ${state.index + 1} · Prologue · Skip after Grab the cash.`);
+          continue;
+        }
+        if (!cashSeen && result.match) {
+          cashSeen = true;
+          debug("Prologue", "Grab the cash matched. Waiting for the next Skip prompt.");
+        }
+      }
+      const region = regions[captureRegion];
+      if (!region) throw Error("The companion server and page are out of sync. Restart Start.cmd and refresh.");
+      const [x,y,w,h] = region;
+      debug("Frame", `${width} × ${height} · ${captureRegion} crop at ${Math.round(x*width)}, ${Math.round(y*height)} · ${Math.round(w*width)} × ${Math.round(h*height)}`, {changeOnly: true});
+      const filterWhite = watchingSkip || ["phone", "strength", "island", "donnie", "stash", "ammu", "bucked"].includes(captureRegion);
+      const scale = watchingSkip || ["swamped", "tourist", "mission_title"].includes(captureRegion) ? 3
+        : filterWhite || watchingPrime || ["leave", "boutique", "marina", "sunbelt", "yacht"].includes(captureRegion) ? 2 : 1;
+      canvas.width = Math.min(1600, Math.round(width * w * scale));
+      canvas.height = Math.round(canvas.width * height * h / (width * w));
+      ctx.drawImage(frameSource, x*width, y*height, w*width, h*height, 0, 0, canvas.width, canvas.height);
+      if (filterWhite) {
+        const frame = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        for (let i = 0; i < frame.data.length; i += 4) {
+          const value = Math.min(frame.data[i], frame.data[i+1], frame.data[i+2]) >= 175 ? 0 : 255;
+          frame.data[i] = frame.data[i+1] = frame.data[i+2] = value;
+        }
+        ctx.putImageData(frame, 0, 0);
+      }
+      if ((watchingSkip || (!watchingPrime && !["title", "ammu", "leave", "boutique", "strength", "island", "donnie", "stash", "marina", "sunbelt", "yacht", "swamped", "tourist", "mission_title", "bucked"].includes(captureRegion)
+          && performance.now() - lastOcrAt < 2000)) && !hasTextLikeDetail()) {
+        previousMatch = false;
+        if (watchingSkip && startedOnSkip) {
+          startedOnSkip = false;
+          debug("Start", "Skip cleared. Autostart is ready again.");
+        }
+        $("ocr").textContent = "Frame skipped · no text-like detail.";
+        debug("Detector", "Frame skipped · no text-like detail.", {changeOnly: true});
+        await new Promise(resolve => setTimeout(resolve, watchingSkip ? 40 : 220));
+        continue;
+      }
+      lastOcrAt = performance.now();
+      const frame = await new Promise(resolve => canvas.toBlob(resolve,"image/png"));
+      if (run !== generation) return;
+      if (revision !== routeRevision) continue;
+      pendingScan = new AbortController();
+      const confirm = canConfirm && (singleMatch || watchingSkip || cueId === 0 || cueId === 1 || previousMatch);
+      let result = await request(target + (confirm ? "/confirm" : ""), {
+        method:"POST", headers:scanHeaders, body:frame, signal: pendingScan.signal
+      });
+      if (run !== generation) return;
+      if (revision !== routeRevision) continue;
+      previousMatch = !watchingSkip && canConfirm && result.match && !result.split;
+      let matchedCue = cueName;
+      if (backupCue && canConfirm && !result.match) {
+        const [tx, ty, tw, th] = regions[backupCue.region];
+        canvas.width = Math.round(width * tw * backupCue.scale);
+        canvas.height = Math.round(height * th * backupCue.scale);
+        ctx.drawImage(frameSource, tx * width, ty * height, tw * width, th * height,
+          0, 0, canvas.width, canvas.height);
+        const backupFrame = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+        if (run !== generation) return;
+        if (revision !== routeRevision) continue;
+        const backup = await request(target + (singleMatch || previousBackupMatch ? "/confirm" : ""), {
+          method: "POST", headers: {...scanHeaders, ...backupCue.headers},
+          body: backupFrame, signal: pendingScan.signal
+        });
+        if (run !== generation) return;
+        if (revision !== routeRevision) continue;
+        previousBackupMatch = backup.match && !backup.split;
+        if (backup.match) {
+          result = backup;
+          matchedCue = `${backupCue.label} (backup)`;
+        }
+      } else {
+        previousBackupMatch = false;
+      }
+      if (watchingPrime && state.ready && result.match) {
+        primedPosition = state.index;
+        debug("Detector", `${prime[1]} matched. Watching the next cue for ${route.segments[cueId]}.`);
+      }
+      $("ocr").textContent = result.match ? result.text
+        : $("raw").checked ? result.text || "Frame received · no readable text."
+        : "Frame received · expected cue absent.";
+      debug("Detector", result.started ? "Start confirmed."
+        : result.split ? "Split confirmed."
+        : watchingSkip && result.match ? (canConfirm ? "Skip matched · LiveSplit was no longer reset." : "Skip is still visible.")
+        : result.match ? (canConfirm ? "Cue matched · waiting for confirmation." : "Cue matched in preview.")
+        : result.text ? "Frame checked · cue absent." : "Frame checked · no readable text.", {changeOnly: true});
+      if ($("raw").checked && result.text && performance.now() - lastRawAt >= 1000) {
+        debug("Raw read", result.text);
+        lastRawAt = performance.now();
+      }
+      if (watchingSkip && startedOnSkip && !result.match) {
+        startedOnSkip = false;
+        debug("Start", "Skip cleared. Autostart is ready again.");
+      }
+      if (result.started) {
+        startedOnSkip = true;
+        lastPhase = "Running";
+        $("status").textContent = "LiveSplit started · Skip prompt";
+        debug("Start", "LiveSplit started on the Skip prompt.");
+      }
+      if (result.split) {
+        cashSeen = false;
+        primedPosition = undefined;
+        $("status").textContent = "Split recorded · " + matchedCue;
+        debug("Split", `Position ${state.index + 1} · ${matchedCue} · LiveSplit advanced.`);
+      }
+    } else {
+      previousMatch = false;
+      previousBackupMatch = false;
+    }
+    // Keep the normal scan cadence once the timer starts.
+    await new Promise(resolve => setTimeout(resolve, (watchingSkip && !startedOnSkip) || (watchingPrologue && cashSeen) ? 40 : 220));
+  }
+}
+$("start").onclick = async () => {
+  $("start").disabled = true;
+  $("connect").disabled = true;
+  const run = ++generation;
+  $("capture-label").textContent = "Window share";
+  connectionStatus("obs-status", "pending", "Choose a window…");
+  resetDebugState();
+  debug("Capture", "Requesting window share.");
+  try {
+    const shared = await navigator.mediaDevices.getDisplayMedia({video:true,audio:false});
+    if (run !== generation) {
+      shared.getTracks().forEach(track => track.stop());
+      return;
+    }
+    stream = shared;
+    stream.getVideoTracks()[0].addEventListener("ended", () => disarm("Gameplay share ended."));
+    video.srcObject = stream;
+    await video.play();
+    if (run !== generation) return;
+    video.hidden = false;
+    $("capture-label").textContent = "Window shared";
+    connectionStatus("obs-status", "ok", "Active");
+    debug("Capture", "Window share started.");
+    $("stop").disabled = false;
+    await scan(run);
+  } catch (error) {
+    if (run === generation) disarm(error.message);
+  }
+};
+$("connect").onclick = async () => {
+  obsSource = $("obs-source").value.trim();
+  if (!obsSource) {
+    $("status").textContent = "Enter the exact OBS source name.";
+    debug("OBS", "Capture source name missing.");
+    return;
+  }
+  $("start").disabled = $("connect").disabled = true;
+  $("stop").disabled = false;
+  $("status").textContent = "Connecting to OBS…";
+  connectionStatus("obs-status", "pending", "Connecting…");
+  const run = ++generation;
+  resetDebugState();
+  debug("OBS", "Connecting to WebSocket.");
+  let receivedFrame = false;
+  try {
+    const socket = new WebSocket($("obs-url").value.trim());
+    obs = socket;
+    socket.addEventListener("close", () => {
+      if (run === generation) connectionStatus("obs-status", "error", "Disconnected");
+    });
+    const hello = await obsMessage(socket, 0);
+    const auth = hello.authentication;
+    const authentication = auth ? await digest(await digest($("obs-password").value + auth.salt) + auth.challenge) : undefined;
+    if (run !== generation) return;
+    const identified = obsMessage(socket, 2);
+    socket.send(JSON.stringify({op: 1, d: {rpcVersion: 1, authentication}}));
+    await identified;
+    if (run !== generation) return;
+    debug("OBS", "Connected. Requesting the first source frame.");
+    await obsFrame(socket, obsSource);
+    if (run === generation) {
+      receivedFrame = true;
+      connectionStatus("obs-status", "ok", "Connected · " + obsSource);
+      debug("OBS", "First source frame received.");
+      $("snapshot").disabled = false;
+      await scan(run);
+    }
+  } catch (error) {
+    if (run === generation) disarm(error.message, !receivedFrame || obs?.readyState !== WebSocket.OPEN);
+  }
+};
+$("stop").onclick = () => disarm();
+$("snapshot").onclick = async () => {
+  const socket = obs;
+  if (!socket) return;
+  $("snapshot").disabled = true;
+  try {
+    const image = await obsFrame(socket, obsSource, true);
+    if (socket !== obs) return;
+    const link = document.createElement("a");
+    link.href = image.src;
+    link.download = "lucia-obs-" + Date.now() + ".png";
+    link.click();
+    debug("OBS", "Saved a native-resolution source frame.");
+  } catch (error) {
+    if (socket === obs) {
+      $("ocr").textContent = error.message;
+      debug("OBS", "Could not save frame. " + error.message);
+    }
+  } finally {
+    if (socket === obs) $("snapshot").disabled = false;
+  }
+};

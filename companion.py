@@ -1,0 +1,261 @@
+import json
+import re
+import socket
+import subprocess
+import threading
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from detectors import OBJECTIVE_COLORS, cash_objective, matches, paradise_title, read_boutique, read_cutscene_start, read_leave, read_prompt, skip_prompt, truck_objective
+from route import CUES, PRIMING_CUES, PROFILES, SEGMENTS
+
+ROOT = Path(__file__).resolve().parent
+SETTINGS_FILE = ROOT / "settings.json"
+WEB_PORT = 8796
+LIVE_PORT = 16834
+SCAN_POSITIONS = max(len(profile["order"]) + len(profile.get("fixedManual", []))
+                     for profile in PROFILES.values())
+LOCK = threading.Lock()
+
+
+def category_profile(category):
+    label = category.strip().casefold()
+    if label == "lucia%":
+        return "lucia"
+    if label in {"chapter 1", "chapter i"}:
+        return "chapter1"
+    return None
+
+
+def livesplit(expected=None, *, start=False, detect_category=False, expected_profile=None):
+    with LOCK, socket.create_connection(("127.0.0.1", LIVE_PORT), timeout=1.5) as conn:
+        with conn.makefile("rb") as stream:
+            def read(command):
+                conn.sendall(command.encode("ascii") + b"\r\n")
+                line = stream.readline(2048)
+                if not line:
+                    raise ValueError("LiveSplit closed the connection.")
+                return line.decode("utf-8-sig").strip()
+
+            phase = read("getcurrenttimerphase")
+            category = read("getcategoryname") if detect_category or expected_profile else ""
+            profile = category_profile(category)
+            if start:
+                if phase != "NotRunning" or (expected_profile and profile != expected_profile):
+                    return {"started": False}
+                conn.sendall(b"starttimer\r\n")
+                if read("getcurrenttimerphase") != "Running":
+                    raise ValueError("LiveSplit did not start.")
+                return {"started": True}
+            index = int(read("getsplitindex"))
+            name = read("getcurrentsplitname") if phase == "Running" else ""
+            ready = 0 <= index < SCAN_POSITIONS and phase == "Running"
+            sent = (expected is not None and ready and index == expected
+                    and (not expected_profile or profile == expected_profile))
+            if sent:
+                # The next check reads LiveSplit's actual index before sending again.
+                conn.sendall(b"split\r\n")
+                index = int(read("getsplitindex"))
+                if index != expected + 1:
+                    raise ValueError("LiveSplit did not advance. Check the timer before retrying.")
+            return {"phase": phase, "index": index, "name": name, "ready": ready, "split": sent,
+                    "category": category, "profile": profile}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def reply(self, body, content_type="application/json", status=200):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def json(self, data, status=200):
+        self.reply(json.dumps(data).encode(), status=status)
+
+    def do_GET(self):
+        if self.path == "/":
+            self.reply((ROOT / "index.html").read_bytes(), "text/html; charset=utf-8")
+        elif self.path in {"/app.js", "/regions.js", "/obs.js", "/debug.js", "/route-editor.js"}:
+            self.reply((ROOT / self.path[1:]).read_bytes(), "text/javascript; charset=utf-8")
+        elif self.path == "/cues":
+            self.json({"cues": CUES, "segments": SEGMENTS, "profiles": PROFILES,
+                       "autoStart": True, "prologueSequence": True, "primingCues": PRIMING_CUES})
+        elif self.path == "/settings":
+            try:
+                self.json(json.loads(SETTINGS_FILE.read_text(encoding="utf-8")))
+            except FileNotFoundError:
+                self.json({})
+            except (OSError, ValueError):
+                self.json({"error": "Could not read settings.json."}, 500)
+        elif self.path in {"/status", "/status?category=1"}:
+            try:
+                self.json(livesplit(detect_category=self.path.endswith("?category=1")))
+            except (OSError, ValueError) as error:
+                self.json({"error": "Check LiveSplit's TCP server on port 16834.",
+                           "detail": str(error)}, 503)
+        else:
+            self.send_error(404)
+
+    def do_POST(self):
+        if self.headers.get("Origin") != f"http://127.0.0.1:{WEB_PORT}":
+            self.send_error(403)
+            return
+        if self.path == "/settings":
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 1 <= size <= 4096:
+                    raise ValueError("Invalid settings size.")
+                data = json.loads(self.rfile.read(size))
+                if "missionOrder" in data:
+                    order = data["missionOrder"]
+                    profile = data.get("profile", "lucia")
+                    if profile not in PROFILES:
+                        raise ValueError("Choose Lucia% or Chapter 1.")
+                    if not isinstance(order, list) or any(type(i) is not int for i in order) or sorted(order) != sorted(PROFILES[profile]["order"]):
+                        raise ValueError("Include each automatic split exactly once.")
+                    key = "missionOrder" if profile == "lucia" else "chapter1MissionOrder"
+                    update = {key: order}
+                else:
+                    url, source = data["obsUrl"].strip(), data["obsSource"].strip()
+                    if not url.startswith(("ws://", "wss://")) or not source or len(url) > 1024 or len(source) > 512:
+                        raise ValueError("Enter a WebSocket URL and OBS source name.")
+                    update = {"obsUrl": url, "obsSource": source}
+                    if "profile" in data:
+                        if data["profile"] != "auto" and data["profile"] not in PROFILES:
+                            raise ValueError("Choose Lucia% or Chapter 1.")
+                        update["profile"] = data["profile"]
+                    if "autoStart" in data:
+                        if type(data["autoStart"]) is not bool:
+                            raise ValueError("Invalid autostart setting.")
+                        update["autoStart"] = data["autoStart"]
+                    if "hudColors" in data:
+                        if data["hudColors"] not in OBJECTIVE_COLORS:
+                            raise ValueError("Choose a supported HUD color mode.")
+                        update["hudColors"] = data["hudColors"]
+                    if "gearTruck" in data:
+                        if type(data["gearTruck"]) is not bool:
+                            raise ValueError("Invalid Gear Up setting.")
+                        update["gearTruck"] = data["gearTruck"]
+                    if "firstDetection" in data:
+                        if type(data["firstDetection"]) is not bool:
+                            raise ValueError("Invalid first-detection setting.")
+                        update["firstDetection"] = data["firstDetection"]
+                with LOCK:
+                    try:
+                        settings = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+                    except (FileNotFoundError, ValueError):
+                        settings = {}
+                    if not isinstance(settings, dict):
+                        settings = {}
+                    settings.update(update)
+                    temporary = SETTINGS_FILE.with_suffix(".tmp")
+                    temporary.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
+                    temporary.replace(SETTINGS_FILE)
+                self.json({"saved": True})
+            except (AttributeError, KeyError, TypeError, ValueError) as error:
+                self.json({"error": str(error)}, 400)
+            except OSError:
+                self.json({"error": "Could not write settings.json in the companion folder."}, 500)
+            return
+        route = re.fullmatch(r"/scan/([0-9]{1,2})/([0-9]{1,2})(?:/(confirm))?", self.path)
+        start_route = self.path in {"/scan/skip", "/scan/skip/confirm"}
+        cash_route = self.path == "/scan/prologue/cash"
+        prime_route = re.fullmatch(r"/scan/prime/(island|bucked)", self.path)
+        prologue_skip = re.fullmatch(r"/scan/prologue/skip/([0-9]{1,2})", self.path)
+        valid_split = route and int(route[1]) < SCAN_POSITIONS and int(route[2]) < len(CUES)
+        if not (start_route or cash_route or prime_route or prologue_skip or valid_split):
+            self.json({"error": "Unknown scan route. Restart Start.cmd from the current folder and refresh the page."}, 400)
+            return
+        if self.headers.get_content_type() != "image/png":
+            self.json({"error": "The scan request did not contain a PNG image."}, 400)
+            return
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 8 <= size <= 3_000_000:
+                raise ValueError("Invalid capture size.")
+            frame = self.rfile.read(size)
+            if not frame.startswith(b"\x89PNG\r\n\x1a\n"):
+                raise ValueError("Expected a PNG capture.")
+            objective_color = OBJECTIVE_COLORS.get(self.headers.get("X-HUD-Colors"), "auto")
+            expected_profile = self.headers.get("X-Expected-Profile")
+            profile_guard = {"expected_profile": expected_profile} if expected_profile else {}
+            if cash_route:
+                self.json({"match": cash_objective(frame, objective_color)})
+                return
+            if prime_route:
+                _, objective = PRIMING_CUES[prime_route[1]]
+                text = read_prompt(frame, "7")
+                self.json({"text": text, "match": matches(text, objective)})
+                return
+            if prologue_skip:
+                hit = skip_prompt(frame, raw=True)
+                state = livesplit(int(prologue_skip[1]), **profile_guard) if hit else {}
+                self.json({"match": hit, **state})
+                return
+            if start_route:
+                hit = skip_prompt(frame)
+                text = "Image matched · Skip" if hit else ""
+                state = livesplit(start=True, **profile_guard) if hit and self.path.endswith("/confirm") else {}
+                self.json({"text": text, "match": hit, **state})
+                return
+            position, index = int(route[1]), int(route[2])
+            if index == 0:
+                hit = paradise_title(frame)
+                text = "Title card matched · Just Like Paradise" if hit else "Looking for the pink Paradise title card."
+            elif index == 2 and self.headers.get("X-Gear-Up") == "truck":
+                hit = truck_objective(frame, objective_color)
+                text = "Objective matched · Get in Cal's truck" if hit else "Looking for Cal's truck objective."
+            elif index == 2:
+                text = read_prompt(frame, "6")
+                hit = all(matches(text, phrase) for phrase in
+                          ("Ammu-Nations", "will expand", "their stock as you purchase more weapons"))
+            elif CUES[index][1] in {"swamped", "tourist"}:
+                text, hit = read_cutscene_start(frame, CUES[index][1])
+            elif index == 4 and self.headers.get("X-Lab-Fees") == "boutique":
+                cue = "Dropped that stuff from the boutique"
+                text = read_boutique(frame, cue)
+                hit = matches(text, cue)
+            else:
+                region = CUES[index][1]
+                if region == "leave":
+                    text = read_leave(frame)
+                elif region in {"island", "donnie", "stash", "mission_title"}:
+                    text = read_prompt(frame, "7")
+                elif region in {"marina", "sunbelt", "yacht"}:
+                    text = read_prompt(frame, "6")
+                else:
+                    text = read_prompt(frame, "7" if region == "strength" else "11")
+                hit = (bool(re.fullmatch(r"\+\s*\$\s*400\s*[:.]?", text.strip()))
+                       if region == "island" else matches(text, CUES[index][0]))
+                if region == "donnie":
+                    hit = text.strip().casefold() == "donnie"
+                if region == "stash":
+                    hit = matches(text.replace("\ufffd", ""), CUES[index][0])
+                if region == "marina":
+                    hit = hit or matches(text, "Jason, need you down at marina")
+                if region == "yacht":
+                    hit = all(matches(text, phrase) for phrase in ("Kat and", "throwing a party", "yacht"))
+                if region == "bucked":
+                    hit = bool(re.fullmatch(r"Brian\s+Bucked You\s*\$\s*200\s*[.]?", text.strip(), re.IGNORECASE))
+                if region == "mission_title":
+                    title = CUES[index][0].removesuffix(" title")
+                    hit = matches(text, title)
+                    if title == "Home Sweet Home":
+                        hit = hit or bool(re.fullmatch(r"home\s+sweet\s+hom[^a-z0-9]*", text.strip(), re.IGNORECASE))
+            state = livesplit(position, **profile_guard) if hit and route[3] else {}
+            self.json({"text": text, "match": hit, **state})
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            self.json({"error": f"Scan stopped. Check LiveSplit and Tesseract. {error}"}, 503)
+
+    def log_message(self, *_):
+        pass
+
+
+if __name__ == "__main__":
+    with ThreadingHTTPServer(("127.0.0.1", WEB_PORT), Handler) as server:
+        url = f"http://127.0.0.1:{WEB_PORT}/"
+        print(f"GTA VI Lucia% companion is running at {url}")
+        webbrowser.open(url)
+        server.serve_forever()

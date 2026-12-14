@@ -1,0 +1,7 @@
+settings.json
+settings.tmp
+__pycache__/
+*.pyc
+runtime/
+ocr/
+*.zip

@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GTA VI Lucia% · LiveSplit Companion</title>
+<style>
+  :root { color-scheme: dark; font: 16px/1.5 system-ui, sans-serif; color: #eef4fa; background: #101923; }
+  * { box-sizing: border-box; }
+  body { max-width: 860px; margin: 0 auto; padding: 32px 20px 48px; }
+  h1 { margin: 0; font-size: clamp(1.55rem, 5vw, 2rem); }
+  h2 { margin: 0 0 12px; font-size: 1.05rem; }
+  p { margin: 8px 0; }
+  .panel, details { margin-top: 16px; padding: 16px; border: 1px solid #35485a; border-radius: 12px; background: #182534; }
+  .connections, .fields { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); }
+  .connection { margin: 0; padding: 12px 14px; border-radius: 8px; background: #101923; }
+  .connection output { display: block; color: #bdcbd9; }
+  .connection output::before { content: ""; display: inline-block; width: .55em; height: .55em; border-radius: 50%; margin-right: .55em; background: currentColor; vertical-align: .1em; }
+  output[data-state="ok"] { color: #88e0b0; }
+  output[data-state="pending"] { color: #f3cb83; }
+  output[data-state="error"] { color: #ffa6a6; }
+  .fields label { display: grid; gap: 5px; font-size: .9rem; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .options { margin-top: 12px; display: grid; gap: 8px; }
+  input:not([type="checkbox"]), select, button { font: inherit; border: 1px solid #506477; border-radius: 6px; background: #101923; color: inherit; padding: 7px 10px; }
+  input:not([type="checkbox"]), select { width: 100%; min-width: 0; }
+  button { cursor: pointer; }
+  button:enabled:hover { border-color: #9cddff; }
+  button:disabled { opacity: .48; cursor: default; }
+  button.primary { color: #092438; background: #a7dfff; border-color: #a7dfff; font-weight: 650; }
+  :focus-visible { outline: 2px solid #a7dfff; outline-offset: 3px; }
+  #status { font-weight: 600; color: #e4f2ff; }
+  summary { cursor: pointer; font-weight: 650; }
+  fieldset { border: 1px solid #506477; border-radius: 8px; min-width: 0; }
+  #route-list button { margin-left: 6px; }
+  #route-list li { margin-bottom: 5px; }
+  video { display: block; width: min(100%, 640px); margin-top: 16px; border-radius: 8px; }
+  video[hidden] { display: none; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; color: #b6dce9; }
+  #debug-log { max-height: 20rem; overflow: auto; }
+</style>
+<body>
+<header>
+  <h1>GTA VI LiveSplit Companion</h1>
+</header>
+<main>
+<section class="panel" aria-label="Connection status">
+  <div class="connections">
+    <p class="connection"><strong id="capture-label">OBS</strong><output id="obs-status" aria-labelledby="capture-label">Disconnected</output></p>
+    <p class="connection"><strong>LiveSplit</strong><output id="live-status" aria-label="LiveSplit connection" data-state="pending">Checking…</output></p>
+  </div>
+  <p id="status" role="status">Disarmed</p>
+</section>
+<section class="panel" aria-labelledby="capture-heading">
+  <h2 id="capture-heading">Capture</h2>
+  <div class="fields">
+    <label>OBS URL <input id="obs-url" value="ws://127.0.0.1:4455"></label>
+    <label>Source name <input id="obs-source" value="Elgato"></label>
+    <label>OBS password <input id="obs-password" type="password"></label>
+  </div>
+  <div class="actions">
+    <button id="connect" class="primary">Connect OBS and arm</button>
+    <button id="start">Share a window instead</button>
+    <button id="stop" disabled>Disarm</button>
+    <button id="snapshot" disabled>Save OBS frame</button>
+  </div>
+  <video id="video" muted playsinline hidden></video>
+</section>
+<section class="panel" aria-labelledby="settings-heading">
+  <h2 id="settings-heading">Run settings</h2>
+  <div class="fields">
+    <label>Category <select id="category" disabled></select></label>
+    <label>HUD color adjustments
+      <select id="hud-colors">
+        <option value="auto">Auto</option>
+        <option value="off">Off</option>
+        <option value="protan">Protan</option>
+        <option value="deutan">Deutan</option>
+        <option value="tritan">Tritan</option>
+      </select>
+    </label>
+  </div>
+  <p id="category-status" role="status"></p>
+  <div class="options">
+    <label><input id="auto-start" type="checkbox"> Auto-start LiveSplit on the “Skip” prompt</label>
+    <label><input id="first-detection" type="checkbox"> Split on first detection</label>
+    <label><input id="gear-truck" type="checkbox"> Enable “Get in Cal’s truck” as a Gear Up backup</label>
+  </div>
+  <div class="actions"><button id="save-settings">Save settings</button></div>
+  <p id="settings-status" role="status"></p>
+</section>
+<details>
+  <summary>Mission order</summary>
+  <p>Set the same order in LiveSplit and here. This editor changes which cue the companion watches at each position.</p>
+  <p id="route-hint" role="status"></p>
+  <fieldset id="route-controls" disabled>
+    <legend>Split order</legend>
+    <ol id="route-list"></ol>
+    <button id="save-route" type="button">Save order</button>
+    <button id="reset-route" type="button">Restore original order</button>
+    <span id="route-status" role="status"></span>
+  </fieldset>
+</details>
+<details>
+  <summary>Debug logs</summary>
+  <label><input id="raw" type="checkbox"> Include raw OCR guesses</label>
+  <pre id="ocr">Waiting for a capture.</pre>
+  <button id="copy-debug" type="button">Copy log</button>
+  <button id="clear-debug" type="button">Clear log</button>
+  <span id="debug-feedback" role="status"></span>
+  <pre id="debug-log" tabindex="0" aria-label="Recent debug events"></pre>
+</details>
+</main>
+<script type="module" src="./app.js"></script>
+</body>
+</html>
