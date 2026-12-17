@@ -76,7 +76,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/":
-            self.reply((ROOT / "index.html").read_bytes(), "text/html; charset=utf-8")
+            try:
+                version = (ROOT / "version.txt").read_text(encoding="utf-8-sig").strip()
+            except (OSError, UnicodeError):
+                version = ""
+            match = re.fullmatch(r"v?([0-9]+[.][0-9]+[.][0-9]+)", version)
+            label = f"v{match[1]}" if match else "Version unavailable"
+            page = (ROOT / "index.html").read_bytes().replace(b"{{VERSION}}", label.encode())
+            self.reply(page, "text/html; charset=utf-8")
         elif self.path in {"/app.js", "/regions.js", "/obs.js", "/debug.js", "/route-editor.js"}:
             self.reply((ROOT / self.path[1:]).read_bytes(), "text/javascript; charset=utf-8")
         elif self.path == "/cues":
