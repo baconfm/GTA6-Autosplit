@@ -183,6 +183,20 @@ $("save-settings").onclick = async () => {
     $("settings-status").textContent = error.message;
   }
 };
+const ACTIVE_SCAN_PERIOD_MS = 100;
+const FAST_SCAN_DELAY_MS = 40;
+const IDLE_SCAN_DELAY_MS = 220;
+const MIN_SCAN_DELAY_MS = 10;
+
+function waitForNextScan(passStartedAt, {active, fast}) {
+  // Count capture, LiveSplit status and OCR toward the normal scan interval.
+  // Never overlap passes or try to catch up after a slow frame.
+  const delay = fast ? FAST_SCAN_DELAY_MS
+    : active ? Math.max(MIN_SCAN_DELAY_MS, ACTIVE_SCAN_PERIOD_MS - (performance.now() - passStartedAt))
+    : IDLE_SCAN_DELAY_MS;
+  return new Promise(resolve => setTimeout(resolve, delay));
+}
+
 async function scan(run) {
   let scannedRevision = -1;
   let previousTarget;
@@ -195,6 +209,7 @@ async function scan(run) {
   let lastOcrAt = -Infinity;
   let lastRawAt = -Infinity;
   while (run === generation) {
+    const passStartedAt = performance.now();
     const mode = category.value;
     const revisionBeforeStatus = routeRevision;
     const state = await liveStatus();
@@ -207,7 +222,7 @@ async function scan(run) {
       $("status").textContent = state.error ? "Preview only · " + state.error
         : "Preview only · waiting for a supported LiveSplit category.";
       previousMatch = previousBackupMatch = false;
-      await new Promise(resolve => setTimeout(resolve, 220));
+      await waitForNextScan(passStartedAt, {active: false, fast: false});
       continue;
     }
     const order = editor.order();
@@ -223,6 +238,7 @@ async function scan(run) {
     if (!state.error) lastPhase = state.phase;
     const cueId = order[state.index];
     const cue = cues[cueId];
+    const activeScan = state.ready && Boolean(cue);
     if (!state.error && (cueId !== 0 || state.phase === "NotRunning")) cashSeen = false;
     if (!state.error && (state.index !== primedPosition || ["NotRunning", "Ended"].includes(state.phase))) {
       primedPosition = undefined;
@@ -321,7 +337,7 @@ async function scan(run) {
         }
         $("ocr").textContent = "Frame skipped · no text-like detail.";
         debug("Detector", "Frame skipped · no text-like detail.", {changeOnly: true});
-        await new Promise(resolve => setTimeout(resolve, watchingSkip ? 40 : 220));
+        await waitForNextScan(passStartedAt, {active: activeScan, fast: watchingSkip});
         continue;
       }
       lastOcrAt = performance.now();
@@ -396,8 +412,10 @@ async function scan(run) {
       previousMatch = false;
       previousBackupMatch = false;
     }
-    // Keep the normal scan cadence once the timer starts.
-    await new Promise(resolve => setTimeout(resolve, (watchingSkip && !startedOnSkip) || (watchingPrologue && cashSeen) ? 40 : 220));
+    await waitForNextScan(passStartedAt, {
+      active: activeScan,
+      fast: (watchingSkip && !startedOnSkip) || (watchingPrologue && cashSeen)
+    });
   }
 }
 $("start").onclick = async () => {
