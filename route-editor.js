@@ -32,7 +32,7 @@ export function routeEditor({cues, segments, prologueSequence, primingCues}, pro
     draft.forEach((id, position) => {
       const row = document.createElement("li");
       const description = document.createElement("span");
-      const cue = id === 0 && prologueSequence ? "Grab the cash → Skip (Paradise fallback)" : cues[id][0];
+      const cue = id === 0 && prologueSequence ? `Grab the cash → Skip (${cues[id][0]} fallback)` : cues[id][0];
       const escort = cues[id][1] === "island" && primingCues?.island;
       description.textContent = `${segments[id]} · ${escort ? escort[1] + " → " : ""}${cue}`;
       row.append(description);

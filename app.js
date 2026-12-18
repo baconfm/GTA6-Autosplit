@@ -270,7 +270,7 @@ async function scan(run) {
       : watchingSkip ? "Watching for the Skip prompt"
       : state.phase !== "Running" ? "Preview only · waiting for LiveSplit to start or resume."
       : !cue ? "Split manually · " + (fixedManual.get(state.index) || state.name || profile.manual[state.index - order.length]?.[0] || "active split")
-      : watchingPrologue ? (cashSeen ? "Prologue · watching for Skip or Paradise" : "Prologue · watching for Grab the cash or Paradise")
+      : watchingPrologue ? (cashSeen ? "Prologue · watching for Skip or the Gone Fishing title" : "Prologue · watching for Grab the cash or the Gone Fishing title")
       : "Watching for " + cueName;
     if (obs || video.videoWidth) {
       debug("HUD colors", hudColors.value, {changeOnly: true});
@@ -315,7 +315,7 @@ async function scan(run) {
       const [x,y,w,h] = region;
       debug("Frame", `${width} × ${height} · ${captureRegion} crop at ${Math.round(x*width)}, ${Math.round(y*height)} · ${Math.round(w*width)} × ${Math.round(h*height)}`, {changeOnly: true});
       const filterWhite = watchingSkip || ["phone", "strength", "island", "donnie", "stash", "ammu", "bucked"].includes(captureRegion);
-      const scale = watchingSkip || ["swamped", "tourist", "mission_title"].includes(captureRegion) ? 3
+      const scale = watchingSkip || ["tourist", "mission_title"].includes(captureRegion) ? 3
         : filterWhite || watchingPrime || ["leave", "boutique", "marina", "sunbelt", "yacht"].includes(captureRegion) ? 2 : 1;
       canvas.width = Math.min(1600, Math.round(width * w * scale));
       canvas.height = Math.round(canvas.width * height * h / (width * w));
@@ -328,7 +328,7 @@ async function scan(run) {
         }
         ctx.putImageData(frame, 0, 0);
       }
-      if ((watchingSkip || (!watchingPrime && !["title", "ammu", "leave", "boutique", "strength", "island", "donnie", "stash", "marina", "sunbelt", "yacht", "swamped", "tourist", "mission_title", "bucked"].includes(captureRegion)
+      if ((watchingSkip || (!watchingPrime && !["gone_fishing", "ammu", "leave", "boutique", "strength", "island", "donnie", "stash", "marina", "sunbelt", "yacht", "swamped", "tourist", "mission_title", "bucked"].includes(captureRegion)
           && performance.now() - lastOcrAt < 2000)) && !hasTextLikeDetail()) {
         previousMatch = false;
         if (watchingSkip && startedOnSkip) {

@@ -6,7 +6,7 @@ import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from detectors import OBJECTIVE_COLORS, cash_objective, matches, paradise_title, read_boutique, read_cutscene_start, read_leave, read_prompt, skip_prompt, truck_objective
+from detectors import OBJECTIVE_COLORS, cash_objective, matches, gone_fishing_title, read_boutique, read_tourist_start, swamped_title, read_leave, read_prompt, skip_prompt, truck_objective
 from route import CUES, PRIMING_CUES, PROFILES, SEGMENTS
 
 ROOT = Path(__file__).resolve().parent
@@ -209,8 +209,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
             position, index = int(route[1]), int(route[2])
             if index == 0:
-                hit = paradise_title(frame)
-                text = "Title card matched · Just Like Paradise" if hit else "Looking for the pink Paradise title card."
+                hit = gone_fishing_title(frame)
+                text = "Prologue fallback matched · Gone Fishing title" if hit else "Looking for the Gone Fishing title at bottom right."
             elif index == 2 and self.headers.get("X-Gear-Up") == "truck":
                 hit = truck_objective(frame, objective_color)
                 text = "Objective matched · Get in Cal's truck" if hit else "Looking for Cal's truck objective."
@@ -218,8 +218,11 @@ class Handler(BaseHTTPRequestHandler):
                 text = read_prompt(frame, "6")
                 hit = all(matches(text, phrase) for phrase in
                           ("Ammu-Nations", "will expand", "their stock as you purchase more weapons"))
-            elif CUES[index][1] in {"swamped", "tourist"}:
-                text, hit = read_cutscene_start(frame, CUES[index][1])
+            elif CUES[index][1] == "swamped":
+                hit = swamped_title(frame)
+                text = "Swamped title matched" if hit else "Looking for the Swamped title at bottom right."
+            elif CUES[index][1] == "tourist":
+                text, hit = read_tourist_start(frame)
             elif index == 4 and self.headers.get("X-Lab-Fees") == "boutique":
                 cue = "Dropped that stuff from the boutique"
                 text = read_boutique(frame, cue)

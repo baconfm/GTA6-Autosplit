@@ -7,8 +7,18 @@ import subprocess
 from pathlib import Path
 from PIL import Image, ImageChops
 
-# Coarse pink-letter mask from the supplied Prologue capture.
-PARADISE = base64.b64decode("ABgAAAAAABgDAAAAABa7AAAAABSyAAAAALW+AAAAAK1eAAAAAMU2AAAAAAAAAAAAAIDFgAAAD/DFAAAAIBCLzAAARBmLVEAAhBmLuMAADBE/oIAACDPckYAAHeAAAYAAHgBABwCAEDzDzxGOMElGknKdIJrdttTzIKy66ZnWYMDMEBMYQAAAAAAAQ//////+")
+# White GONE FISHING lettering in the lower-right cinematic bar, normalized to 80 x 12.
+GONE_FISHING = base64.b64decode(
+    "eHjM+B8xx2cnHvx8zPgfM+dnNz/s7OzgHDNnZzc3zOzs4BgzZ2c3M8Ds/PgfM4fnPzDA7Pz4HzPH5z8w"
+    "/Oz8+B4x5+c/N8zs3OAYMGZnNzfM7MzgGDNnZzcz/PzM4BgzZ2c3P/x85PgYM+dnMz94eMR4GDHGYiEe"
+)
+# SWAMPED, normalized to 64 x 12, with and without a stream overlay on the D.
+SWAMPED = tuple(map(base64.b64decode, (
+    "fMGCDBn4fHz86YcOOfx8fuzthw553HB/7G+HD3mcYGfwf48P+dx8Z/h/D4/5/Hxn"
+    "PH8Pjbn4eGcMfw2MOcBgZ8x/H4w5gGBn7HcfzDmAcH/8dx/MOYB8fnwzGMwxgHx8",
+    "eMGCBBD4PgD4wYIOGPx8AMzJhw44zHAAwMmHD3jMYADgTQcP+MxwAPB/Dw/4/HwA"
+    "OH8NDrj4cAAcfwmMGMBgMAx/DYwYwGAzzHcPjBjAYDP8dx+MGMB8P/hiGMwYwH4+",
+)))
 SKIP = base64.b64decode("OHGc8H5znP7udxz/7ncc5+R2HOfwfhzneH4c/j5+HP4edxzgDncc4M53HODuc5zg/nOc4HxznOA=")
 CASH = tuple(map(base64.b64decode, (
     "AAAAYAAAAGAAAABgAAAAYDw+PH8+fj5/ZnYmd2AGMGPgHzxj4D8+Y+J3H2N/ZyNjf3c3Yz5/PmM=",
@@ -38,25 +48,39 @@ def matches(text, cue):
     return " " + " ".join(normalize(cue).split()) + " " in " " + " ".join(normalize(text).split()) + " "
 
 
-def paradise_title(frame):
+def gone_fishing_title(frame):
     with Image.open(io.BytesIO(frame)) as image:
         red, green, blue = image.convert("RGB").split()
-    mask = ImageChops.multiply(
-        ImageChops.subtract(red, green).point(lambda n: 255 if n > 60 else 0),
-        ImageChops.subtract(blue, green).point(lambda n: 255 if n > 9 else 0),
+    # Ignore the colored glow and match the letter shapes without launching OCR.
+    mask = ImageChops.darker(ImageChops.darker(red, green), blue).point(
+        lambda n: 255 if n >= 145 else 0
     )
+    return title_mask_matches(mask, 80, (GONE_FISHING,))
+
+
+def swamped_title(frame):
+    with Image.open(io.BytesIO(frame)) as image:
+        # Luminance keeps both white and yellow letters while excluding the glow.
+        mask = image.convert("L").point(lambda n: 255 if n >= 145 else 0)
+    return title_mask_matches(mask, 64, SWAMPED)
+
+
+def title_mask_matches(mask, columns, references):
     box = mask.getbbox()
     if not box:
         return False
     width, height = box[2] - box[0], box[3] - box[1]
-    if width < 100 or not 1.8 < width / height < 2.8:
+    if not (.67 <= width / mask.width <= .90 and .38 <= height / mask.height <= .65):
         return False
-    bits = mask.crop(box).resize((48, 24), Image.Resampling.BOX).point(
-        lambda n: 255 if n >= 100 else 0
+    bits = mask.crop(box).resize((columns, 12), Image.Resampling.BILINEAR).point(
+        lambda n: 255 if n >= 110 else 0
     ).convert("1").tobytes()
-    overlap = sum((a & b).bit_count() for a, b in zip(bits, PARADISE))
-    union = sum((a | b).bit_count() for a, b in zip(bits, PARADISE))
-    return overlap / union >= 0.72
+    for reference in references:
+        overlap = sum((a & b).bit_count() for a, b in zip(bits, reference))
+        union = sum((a | b).bit_count() for a, b in zip(bits, reference))
+        if overlap >= .68 * union:
+            return True
+    return False
 
 
 OBJECTIVE_COLORS = {"auto": "auto", "off": "pink", "protan": "yellow",
@@ -183,10 +207,9 @@ def read_leave(frame):
     return text if matches(text, cue) else read_prompt(frame, "7")
 
 
-def read_cutscene_start(frame, region):
-    tourist = region == "tourist"
-    title_pattern = r"tourist\s+trap[\W_]*" if tourist else r"swampe[dx]?[\W_]*"
-    prompt_left, prompt_right = (.43, .72) if tourist else (.15, .60)
+def read_tourist_start(frame):
+    title_pattern = r"tourist\s+trap[\W_]*"
+    prompt_left, prompt_right = .43, .72
     with Image.open(io.BytesIO(frame)) as image:
         width, height = image.size
         title = image.crop((0, round(.54 * height), width, height))
@@ -201,7 +224,7 @@ def read_cutscene_start(frame, region):
     prompt_frame = io.BytesIO()
     prompt.save(prompt_frame, format="PNG")
     prompt_text = read_prompt(prompt_frame.getvalue(), "7")
-    # The stream overlay can cover the final letter of both labels.
+    # A stream overlay can cover the final letter of Skip.
     hit = bool(re.fullmatch(r"ski[pc]?[\W_]*", prompt_text, re.IGNORECASE))
     return f"{title_text} / {prompt_text}", hit
 

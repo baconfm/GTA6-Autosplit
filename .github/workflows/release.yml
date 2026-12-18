@@ -1,0 +1,57 @@
+name: Publish companion
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: companion-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.repository == 'baconfm/GTA6-Autosplit'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the companion
+        run: |
+          python3 -m py_compile *.py
+          for file in *.js; do node --input-type=module --check < "$file"; done
+
+      - name: Build and verify both ZIPs
+        id: build
+        run: |
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/base.zip" \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/launch/GTA-VI-LiveSplit-Portable-Win64-v0.1.0.zip"
+          tag=$(python3 build_release.py "$RUNNER_TEMP/base.zip" "$RUNNER_TEMP/packages")
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Publish this commit with both downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.build.outputs.tag }}
+        run: |
+          current=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [[ "$current" != "$GITHUB_SHA" ]]; then
+            echo "A newer push is on main. Skipping this older build."
+            exit 0
+          fi
+          existing=$(git tag --points-at HEAD --list 'v[0-9]*')
+          if [[ -n "$existing" ]]; then
+            echo "Already tagged $existing. Skipping duplicate release."
+            exit 0
+          fi
+          gh release create "$TAG" --target "$GITHUB_SHA" --latest \
+            --title "GTA VI LiveSplit Companion $TAG" \
+            --notes "New runners can download the Portable Win64 ZIP. Existing runners can restart Start.cmd to update." \
+            "$RUNNER_TEMP/packages/GTA-VI-LiveSplit-AppUpdate.zip" \
+            "$RUNNER_TEMP/packages/GTA-VI-LiveSplit-Portable-Win64-$TAG.zip"

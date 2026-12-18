@@ -1,5 +1,5 @@
 CUES = [
-    ("Paradise", "title"),
+    ("Gone Fishing title", "gone_fishing"),
     ("Chuck's Gun Shop", "phone"),
     ("Ammu-Nations stock tutorial", "ammu"),
     ("Leave When Ready", "leave"),
@@ -13,7 +13,7 @@ CUES = [
     ("Jason, need you down at the marina.", "marina"),
     ("SBW off Sunbelt Highway", "sunbelt"),
     ("Lucia's yacht party message", "yacht"),
-    ("Swamped title + Skip", "swamped"),
+    ("Swamped title", "swamped"),
     ("Pack Donnie's belongings → Brian Bucked You $200", "bucked"),
     ("Tourist Trap title + Skip", "tourist"),
     ("Home Sweet Home title", "mission_title"),

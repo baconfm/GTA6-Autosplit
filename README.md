@@ -32,7 +32,13 @@ Right-click the ZIP, choose **Extract All**, and open the extracted folder. The 
 
 `Start.cmd` checks the latest public GitHub release for the repository in `update-repo.txt`. A newer release with a verified app update is applied before the companion opens. If GitHub is unavailable, the installed copy can still open. To run without update checks, clear `update-repo.txt`.
 
-For each release, use a tag such as `v0.1.0` that matches `version.txt`. Attach `GTA-VI-LiveSplit-AppUpdate.zip` for existing installs and the full portable ZIP for new runners. The app update preserves settings, split files, Python, and OCR.
+Existing installs keep settings, split files, Python, and OCR during updates. New runners should download the Portable Win64 ZIP from the latest release.
+
+## Publishing an update
+
+Commit and push to `main` in GitHub Desktop. Every push to `main` triggers a public release. Use another branch for work in progress. GitHub Actions checks the code, increments the highest patch version, stamps `version.txt` inside both ZIPs, and publishes them together. No version edit, tag, or manual upload is needed. The source checkout keeps its base version.
+
+Keep the original `launch` release and its v0.1.0 portable ZIP available. The build verifies its checksum and reuses the bundled Python and OCR files. For build errors, see [Publish companion](https://github.com/baconfm/GTA6-Autosplit/actions/workflows/release.yml).
 
 ## Connect and run
 
@@ -51,18 +57,18 @@ Under HUD color adjustments, pick the mode shown in the game's UI settings or le
 ## First practice run
 
 1. Arm capture with LiveSplit reset. With autostart enabled, the page should say **Watching for the Skip prompt**. Load the run and bring up the opening **Skip** prompt. A successful start logs **LiveSplit started on the Skip prompt**.
-2. Reach Grab the cash, then bring up the next Skip prompt. LiveSplit should advance past Prologue. If either cue is missed, the pink Just Like Paradise title card can still split Prologue.
+2. Reach Grab the cash, then bring up the next Skip prompt. LiveSplit should advance past Prologue. If either cue is missed, the bottom-right GONE FISHING title can still split Prologue. If Prologue has already split, the companion watches for Chuck’s Gun Shop without requiring this title.
 3. To retry after an automatic start, reset LiveSplit and let the companion see a frame with **Skip** off-screen before bringing the prompt back. Look for **Skip cleared. Autostart is ready again** in **Debug logs**.
 
 ## Split order
 
-Set **Category** to **Auto** to follow LiveSplit’s Lucia% or Chapter 1 category, or select either category manually. You can change categories and save mission order changes while capture stays armed. Click **Save settings** to remember the selection. Open the corresponding split file in LiveSplit. Chapter 1 uses [Grand Theft Auto VI - Chapter I.lss](Grand%20Theft%20Auto%20VI%20-%20Chapter%20I.lss) and defaults to **Pipework before Lab Fees**. Split **Just a Scratch** manually. **Island Dreams** waits for **Escort the bachelor party to the boat**, then splits on the right-side **+ $400** notification, followed by **Feng Shui**. **Coming Home** splits on the bottom-right **Donnie** call. **Clean Up After Donnie** splits on **Stash bag → Donnie's Trailer**. **Buck Me** splits on Brian's marina message at the start of **Down to Earth**. **Down to Earth** splits on Donnie's **SBW off Sunbelt Highway** message at the start of **Clear Skies**. **Clear Skies** splits on Lucia's yacht-party message at the start of **Day Release**. Split **Day Release** manually. **Swamped** splits when its title and **Skip** prompt appear together at mission start. **Done Gone** waits for **Pack Donnie’s belongings**, then splits on Brian’s **Bucked You $200** notification. **Recalibration** ends on **Tourist Trap + Skip**, **Tourist Trap** ends on the **Home Sweet Home** title, and **Home Sweet Home** ends on the **Discharge Time** title. Finish **Discharge Time** manually. Each category saves its mission order separately.
+Set **Category** to **Auto** to follow LiveSplit’s Lucia% or Chapter 1 category, or select either category manually. You can change categories and save mission order changes while capture stays armed. Click **Save settings** to remember the selection. Open the corresponding split file in LiveSplit. Chapter 1 uses [Grand Theft Auto VI - Chapter I.lss](Grand%20Theft%20Auto%20VI%20-%20Chapter%20I.lss) and defaults to **Pipework before Lab Fees**. Split **Just a Scratch** manually. **Island Dreams** waits for **Escort the bachelor party to the boat**, then splits on the right-side **+ $400** notification, followed by **Feng Shui**. **Coming Home** splits on the bottom-right **Donnie** call. **Clean Up After Donnie** splits on **Stash bag → Donnie's Trailer**. **Buck Me** splits on Brian's marina message at the start of **Down to Earth**. **Down to Earth** splits on Donnie's **SBW off Sunbelt Highway** message at the start of **Clear Skies**. **Clear Skies** splits on Lucia's yacht-party message at the start of **Day Release**. Split **Day Release** manually. **Swamped** splits on the bottom-right SWAMPED title at mission start, even before the Skip prompt appears. **Done Gone** waits for **Pack Donnie’s belongings**, then splits on Brian’s **Bucked You $200** notification. **Recalibration** ends on **Tourist Trap + Skip**, **Tourist Trap** ends on the **Home Sweet Home** title, and **Home Sweet Home** ends on the **Discharge Time** title. Finish **Discharge Time** manually. Each category saves its mission order separately.
 
 Fresh installs default to Chapter 1 with Skip autostart, first-detection splits, and the Gear Up truck backup enabled. HUD colors default to Auto. Saved choices override these defaults. Both bundled routes put Pipework before Lab Fees.
 
 | Active LiveSplit segment | Split cue |
 | --- | --- |
-| Prologue | **Grab the cash**, then the next **Skip** prompt. Pink **Just Like Paradise** title card as a fallback. |
+| Prologue | **Grab the cash**, then the next **Skip** prompt. Bottom-right **GONE FISHING** title as a fallback. |
 | Gone Fishing | **Chuck’s Gun Shop** caller name |
 | Gear Up | **Ammu-Nations** stock tutorial. **Get in Cal’s truck** can also trigger the split when the Gear Up backup is enabled. |
 | Unwanted Attention | **Leave when ready** objective |
@@ -76,7 +82,7 @@ Enable Split on first detection in Run settings to skip the second match. Multi-
 
 ## Practice and troubleshooting
 
-- Practice with your own capture before a timed run. Most automatic splits require two consecutive matches. The Paradise fallback can split Prologue on one image match. Chuck's Gun Shop can split Gone Fishing on one full caller-name match. If a cue appears briefly, leave it visible for about a second while testing. **Leave when ready** has been confirmed in a live practice pass. Several other cues have screenshot checks, and **Mandy’s Rent** and **Strength Workout** still need live calibration.
+- Practice with your own capture before a timed run. Most automatic splits require two consecutive matches. The Gone Fishing title fallback can split Prologue on one image match. Chuck's Gun Shop can split Gone Fishing on one full caller-name match. If a cue appears briefly, leave it visible for about a second while testing. **Leave when ready** has been confirmed in a live practice pass. Several other cues have screenshot checks, and **Mandy’s Rent** and **Strength Workout** still need live calibration.
 - If a cue appears on the wrong split, compare your segment order against the table. **Gear Up** is third, directly before **Unwanted Attention**. Extra or missing splits shift the cues.
 - If `Start.cmd` reports `No module named 'PIL'`, repeat the Pillow install with the same Python command used above. If OCR fails with a Tesseract error, run the language check and make sure `eng` is listed.
 - If OBS connects but LiveSplit stays in preview or the log reports a TCP timeout, confirm **Control → Start TCP Server** is enabled on port **16834**. A timeout can delay detection. If OBS itself fails to connect, verify port **4455**, the password, and the exact source name.
