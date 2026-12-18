@@ -231,7 +231,7 @@ class Handler(BaseHTTPRequestHandler):
                 region = CUES[index][1]
                 if region == "leave":
                     text = read_leave(frame)
-                elif region in {"island", "donnie", "stash", "mission_title"}:
+                elif region in {"island", "donnie", "stash", "mission_title", "retirement"}:
                     text = read_prompt(frame, "7")
                 elif region in {"marina", "sunbelt", "yacht"}:
                     text = read_prompt(frame, "6")
@@ -241,7 +241,7 @@ class Handler(BaseHTTPRequestHandler):
                        if region == "island" else matches(text, CUES[index][0]))
                 if region == "donnie":
                     hit = text.strip().casefold() == "donnie"
-                if region == "stash":
+                if region in {"stash", "retirement"}:
                     hit = matches(text.replace("\ufffd", ""), CUES[index][0])
                 if region == "marina":
                     hit = hit or matches(text, "Jason, need you down at marina")
