@@ -30,7 +30,7 @@ jobs:
       - name: Build and verify both ZIPs
         id: build
         run: |
-          curl --fail --location --retry 3 --output "$RUNNER_TEMP/base.zip" \
+          curl --fail --location --retry 3 --connect-timeout 15 --max-time 90 --output "$RUNNER_TEMP/base.zip" \
             "https://github.com/$GITHUB_REPOSITORY/releases/download/launch/GTA-VI-LiveSplit-Portable-Win64-v0.1.0.zip"
           tag=$(python3 build_release.py "$RUNNER_TEMP/base.zip" "$RUNNER_TEMP/packages")
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
@@ -45,13 +45,22 @@ jobs:
             echo "A newer push is on main. Skipping this older build."
             exit 0
           fi
-          existing=$(git tag --points-at HEAD --list 'v[0-9]*')
-          if [[ -n "$existing" ]]; then
-            echo "Already tagged $existing. Skipping duplicate release."
-            exit 0
+          # A Git tag alone doesn't deliver any files to Start.cmd.
+          if ! gh release view "$TAG" --json tagName > /dev/null; then
+            gh release create "$TAG" --target "$GITHUB_SHA" --latest \
+              --title "GTA VI LiveSplit Companion $TAG" \
+              --notes "New runners can download the Portable Win64 ZIP. Existing runners can restart Start.cmd to update." \
+              "$RUNNER_TEMP/packages/GTA-VI-LiveSplit-AppUpdate.zip" \
+              "$RUNNER_TEMP/packages/GTA-VI-LiveSplit-Portable-Win64-$TAG.zip"
           fi
-          gh release create "$TAG" --target "$GITHUB_SHA" --latest \
-            --title "GTA VI LiveSplit Companion $TAG" \
-            --notes "New runners can download the Portable Win64 ZIP. Existing runners can restart Start.cmd to update." \
-            "$RUNNER_TEMP/packages/GTA-VI-LiveSplit-AppUpdate.zip" \
-            "$RUNNER_TEMP/packages/GTA-VI-LiveSplit-Portable-Win64-$TAG.zip"
+
+          # Verify the same public endpoint that installed companions use.
+          for delay in 0 3 6 12 24; do
+            sleep "$delay"
+            if python3 -c 'import build_release, os; build_release.verify_release(os.environ["GITHUB_REPOSITORY"], os.environ["TAG"])'; then
+              echo "Both downloads for $TAG are visible to runners."
+              exit 0
+            fi
+          done
+          echo "::error::Check the latest public release for $TAG and both ZIPs."
+          exit 1

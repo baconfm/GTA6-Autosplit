@@ -1,6 +1,7 @@
 """Build release ZIPs from this checkout and the original Windows runtime."""
 
 import hashlib
+import json
 import re
 import subprocess
 import sys
@@ -17,10 +18,14 @@ PORTABLE_FILES = (
 )
 
 
-def next_tag(tags):
+def next_tag(tags, head_tags=()):
     versions = [update.version(t) for t in tags if re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", t)]
     versions.append(update.version((ROOT / "version.txt").read_text(encoding="utf-8")))
     major, minor, patch = max(versions)
+    # GitHub Desktop may push a version tag together with the commit.
+    current = f"v{major}.{minor}.{patch}"
+    if current in head_tags:
+        return current
     return f"v{major}.{minor}.{patch + 1}"
 
 
@@ -58,8 +63,25 @@ def build(base, output, tag):
             raise ValueError("Portable ZIP verification failed.")
 
 
+def verify_release(repo, tag):
+    """Verify what a runner can actually download without authentication."""
+    info = json.loads(update.download(
+        f"https://api.github.com/repos/{repo}/releases/latest", "application/vnd.github+json"
+    ))
+    if info["tag_name"] != tag:
+        raise ValueError(f"Latest release is still {info['tag_name']}, expected {tag}.")
+    assets = {asset["name"]: asset for asset in info["assets"] if asset["size"] > 0}
+    portable = f"GTA-VI-LiveSplit-Portable-Win64-{tag}.zip"
+    if portable not in assets or update.ASSET not in assets:
+        raise ValueError("Both release ZIPs must be public.")
+    url = f"https://github.com/{repo}/releases/download/{tag}/{update.ASSET}"
+    data = update.download(url, "application/octet-stream")
+    update.read_package(data, assets[update.ASSET].get("digest"), update.version(tag))
+
+
 if __name__ == "__main__":
     tags = subprocess.check_output(["git", "tag", "--list"], cwd=ROOT, text=True)
-    tag = next_tag(tags.splitlines())
+    head_tags = subprocess.check_output(["git", "tag", "--points-at", "HEAD"], cwd=ROOT, text=True)
+    tag = next_tag(tags.splitlines(), head_tags.splitlines())
     build(Path(sys.argv[1]), Path(sys.argv[2]), tag)
     print(tag)
