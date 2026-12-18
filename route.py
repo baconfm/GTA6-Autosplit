@@ -18,12 +18,13 @@ CUES = [
     ("Tourist Trap title + Skip", "tourist"),
     ("Home Sweet Home title", "mission_title"),
     ("Discharge Time title", "mission_title"),
+    ("Mention Brian's Retirement", "retirement"),
 ]
 SEGMENTS = [
     "Prologue", "Gone Fishing", "Gear Up", "Unwanted Attention",
     "Lab Fees", "Pipeworks", "Hey Arnold", "Feng Shui", "Island Dreams", "Coming Home",
-    "Clean Up After Donnie", "Buck Me", "Down To Earth", "Clear Skies", "Swamped", "Done Gone",
-    "Recalibration", "Tourist Trap", "Home Sweet Home",
+    "Clean Up After Donnie", "Buck Me", "Down To Earth", "Clear Skies", "Day Release", "Done Gone",
+    "Recalibration", "Tourist Trap", "Home Sweet Home", "Swamped",
 ]
 
 PRIMING_CUES = {
@@ -39,8 +40,8 @@ PROFILES = {
     },
     "chapter1": {
         "label": "Chapter 1",
-        "order": [0, 1, 2, 3, 5, 4, 6, 8, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18],
-        "fixedManual": [[7, "Just a Scratch"], [15, "Day Release"]],
+        "order": [0, 1, 2, 3, 5, 4, 6, 8, 7, 9, 10, 11, 12, 13, 14, 19, 15, 16, 17, 18],
+        "fixedManual": [[7, "Just a Scratch"]],
         "manual": [(name, "Manual split") for name in (
             "Discharge Time",
         )],
