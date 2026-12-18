@@ -6,7 +6,7 @@ import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from detectors import OBJECTIVE_COLORS, cash_objective, matches, gone_fishing_title, read_boutique, read_tourist_start, swamped_title, read_leave, read_prompt, skip_prompt, truck_objective
+from detectors import OBJECTIVE_COLORS, cash_objective, matches, gone_fishing_title, read_boutique, swamped_title, read_leave, read_prompt, skip_prompt, truck_objective
 from route import CUES, PRIMING_CUES, PROFILES, SEGMENTS
 
 ROOT = Path(__file__).resolve().parent
@@ -222,7 +222,8 @@ class Handler(BaseHTTPRequestHandler):
                 hit = swamped_title(frame)
                 text = "Swamped title matched" if hit else "Looking for the Swamped title at bottom right."
             elif CUES[index][1] == "tourist":
-                text, hit = read_tourist_start(frame)
+                text = read_prompt(frame, "7")
+                hit = bool(re.fullmatch(r"tourist\s+trap[\W_]*", text.strip(), re.IGNORECASE))
             elif index == 4 and self.headers.get("X-Lab-Fees") == "boutique":
                 cue = "Dropped that stuff from the boutique"
                 text = read_boutique(frame, cue)

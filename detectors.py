@@ -207,28 +207,6 @@ def read_leave(frame):
     return text if matches(text, cue) else read_prompt(frame, "7")
 
 
-def read_tourist_start(frame):
-    title_pattern = r"tourist\s+trap[\W_]*"
-    prompt_left, prompt_right = .43, .72
-    with Image.open(io.BytesIO(frame)) as image:
-        width, height = image.size
-        title = image.crop((0, round(.54 * height), width, height))
-        prompt = image.crop((round(prompt_left * width), 0, round(prompt_right * width), round(.48 * height)))
-
-    title_frame = io.BytesIO()
-    title.save(title_frame, format="PNG")
-    title_text = read_prompt(title_frame.getvalue(), "7")
-    if not re.fullmatch(title_pattern, title_text, re.IGNORECASE):
-        return title_text, False
-
-    prompt_frame = io.BytesIO()
-    prompt.save(prompt_frame, format="PNG")
-    prompt_text = read_prompt(prompt_frame.getvalue(), "7")
-    # A stream overlay can cover the final letter of Skip.
-    hit = bool(re.fullmatch(r"ski[pc]?[\W_]*", prompt_text, re.IGNORECASE))
-    return f"{title_text} / {prompt_text}", hit
-
-
 def read_boutique(frame, cue):
     text = read_prompt(frame, "6")
     if matches(text, cue):

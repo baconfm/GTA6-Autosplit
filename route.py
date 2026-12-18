@@ -15,7 +15,7 @@ CUES = [
     ("Lucia's yacht party message", "yacht"),
     ("Swamped title", "swamped"),
     ("Pack Donnie's belongings → Brian Bucked You $200", "bucked"),
-    ("Tourist Trap title + Skip", "tourist"),
+    ("Tourist Trap title", "tourist"),
     ("Home Sweet Home title", "mission_title"),
     ("Discharge Time title", "mission_title"),
     ("Mention Brian's Retirement", "retirement"),
