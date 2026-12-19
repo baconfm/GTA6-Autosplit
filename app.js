@@ -117,7 +117,9 @@ gearTruck.checked = (saved?.gearTruck ?? true) === true;
 firstDetection.checked = (saved?.firstDetection ?? true) === true;
 const category = $("category");
 const profiles = route.profiles;
-const orders = {lucia: saved?.missionOrder, chapter1: saved?.chapter1MissionOrder, multi: saved?.multiMissionOrder};
+const orders = {lucia: saved?.missionOrder, chapter1: saved?.chapter1MissionOrder,
+  // Older multichapter orders included the retired sign cue.
+  multi: Array.isArray(saved?.multiMissionOrder) ? saved.multiMissionOrder.filter(id => id !== 20) : undefined};
 category.add(new Option("Auto · use LiveSplit category", "auto"));
 for (const [id, profile] of Object.entries(profiles)) category.add(new Option(profile.label, id));
 category.value = saved?.profile === "auto" || Object.hasOwn(profiles, saved?.profile) ? saved.profile : "chapter1";
@@ -197,12 +199,32 @@ function waitForNextScan(passStartedAt, {active, fast}) {
   return new Promise(resolve => setTimeout(resolve, delay));
 }
 
+// Stack both end cues from one capture so a missed fire sign costs no extra frame.
+async function chapterFrame(source, primed) {
+  const width = source.videoWidth || source.naturalWidth;
+  const height = source.videoHeight || source.naturalHeight;
+  function draw(x, y, w, h, destY = 0) {
+    ctx.drawImage(source, x * width / 2560, y * height / 1440,
+      w * width / 2560, h * height / 1440, 0, destY, w, h);
+  }
+  canvas.width = primed ? 288 : 320;
+  canvas.height = primed ? 256 : 304;
+  if (primed) {
+    draw(944, 568, 288, 192);
+    draw(2208, 352, 256, 64, 192);
+  } else {
+    draw(1840, 840, 320, 304);
+  }
+  return new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+}
+
 async function scan(run) {
+  let motelUntil = 0;
   let scannedRevision = -1;
   let previousTarget;
   let previousMatch = false;
   let previousBackupMatch = false;
-  let startedOn;
+  let startedOnSkip = false;
   let cashSeen = false;
   let primedPosition;
   let lastPhase;
@@ -221,6 +243,7 @@ async function scan(run) {
     if (mode === "auto" && (state.error || state.profile !== activeProfile)) {
       $("status").textContent = state.error ? "Preview only · " + state.error
         : "Preview only · waiting for a supported LiveSplit category.";
+      motelUntil = 0;
       previousMatch = previousBackupMatch = false;
       await waitForNextScan(passStartedAt, {active: false, fast: false});
       continue;
@@ -230,6 +253,7 @@ async function scan(run) {
     const fixedManual = new Map(profile.fixedManual ?? []);
     if (scannedRevision !== revision) {
       scannedRevision = revision;
+      motelUntil = 0;
       previousMatch = previousBackupMatch = cashSeen = false;
       primedPosition = undefined;
       debug("Category", profile.label);
@@ -247,12 +271,40 @@ async function scan(run) {
     debug("LiveSplit", state.error ? [state.error, state.detail].filter(Boolean).join(" ")
       : `${state.phase} · ${state.index < 0 ? "no active split" : "position " + (state.index + 1)}${cue ? " · " + cue[0] : ""}`,
       {changeOnly: true});
+    const chapterStart = activeProfile === "chapter2" && state.phase === "NotRunning" && autoStart.checked;
+    const transition = activeProfile === "multi" && state.ready && state.index === order.length;
+    if (!state.error && (chapterStart || transition)) {
+      const primed = performance.now() < motelUntil;
+      $("status").textContent = primed ? "Motel spotted · watching for fire sign or Map updated"
+        : "Watching for the red MOTEL sign";
+      const source = obs ? await obsFrame(obs, obsSource) : video;
+      if (run !== generation) return;
+      if (revision !== routeRevision) continue;
+      const body = await chapterFrame(source, primed);
+      if (run !== generation) return;
+      if (revision !== routeRevision || (primed && performance.now() >= motelUntil)) continue;
+      const headers = {"Content-Type": "image/png"};
+      if (mode === "auto") headers["X-Expected-Profile"] = activeProfile;
+      const action = chapterStart ? "start" : "split";
+      pendingScan = new AbortController();
+      const result = await request("/scan/chapter2/" + (primed ? action : "prime"),
+        {method: "POST", headers, body, signal: pendingScan.signal});
+      if (run !== generation) return;
+      if (revision !== routeRevision) continue;
+      if (!primed && result.match) {
+        motelUntil = performance.now() + 20000;
+        debug("Detector", "Red MOTEL sign matched. Watching for the fire sign or Map updated.");
+      } else if (primed && result.match) {
+        motelUntil = 0;
+        debug("Chapter 2", result.text + (result.started ? " · started" : result.split ? " · split" : " · timer changed"));
+      }
+      $("ocr").textContent = result.text;
+      await waitForNextScan(passStartedAt, {active: true, fast: motelUntil > 0});
+      continue;
+    }
+    motelUntil = 0;
     const previewIndex = cue ? state.index : 0;
-    const watchingStart = autoStart.checked && lastPhase === "NotRunning";
-    const startRegion = activeProfile === "chapter2" ? "fire_sign" : "skip";
-    const startLabel = startRegion === "skip" ? "Skip prompt" : "fire extinguisher sign";
-    const watchingSkip = watchingStart && startRegion === "skip";
-    const startBlocked = startedOn === startRegion;
+    const watchingSkip = activeProfile !== "chapter2" && autoStart.checked && lastPhase === "NotRunning";
     const backupCue = cueId === 4
       ? {region: "boutique", scale: 2, headers: {"X-Lab-Fees": "boutique"}, label: "Boutique message"}
       : cueId === 2 && gearTruck.checked
@@ -262,21 +314,22 @@ async function scan(run) {
     const watchingPrime = prime && state.index !== primedPosition;
     const cueName = watchingPrime ? prime[1]
       : cue?.[1] === "bucked" ? "Brian Bucked You $200" : cue?.[0];
-    const captureRegion = watchingStart ? startRegion : watchingPrime ? prime[0] : cue ? cue[1] : cues[0][1];
-    const target = watchingStart ? `/scan/${startRegion}` : watchingPrime ? `/scan/prime/${cue[1]}` : `/scan/${previewIndex}/${cueId ?? 0}`;
-    const canConfirm = watchingStart ? !startBlocked : activeScan && !watchingPrime;
+    const captureRegion = watchingSkip ? "skip" : watchingPrime ? prime[0] : cue ? cue[1] : cues[0][1];
+    const target = watchingSkip ? "/scan/skip" : watchingPrime ? `/scan/prime/${cue[1]}` : `/scan/${previewIndex}/${cueId ?? 0}`;
+    const canConfirm = watchingSkip ? !startedOnSkip : activeScan && !watchingPrime;
     const singleMatch = firstDetection.checked;
     const scanKey = `${target}:${captureRegion}`;
     if (scanKey !== previousTarget) previousMatch = false;
     if (scanKey !== previousTarget || !backupCue || !canConfirm) previousBackupMatch = false;
     previousTarget = scanKey;
     $("status").textContent = state.error ? "Preview only · " + state.error
-      : watchingStart ? "Watching for the " + startLabel
+      : activeProfile === "chapter2" && state.phase === "NotRunning" ? "Start Chapter 2 manually in LiveSplit"
+      : watchingSkip ? "Watching for the Skip prompt"
       : state.phase !== "Running" ? "Preview only · waiting for LiveSplit to start or resume."
       : !cue ? "Split manually · " + (fixedManual.get(state.index) || state.name || profile.manual[state.index - order.length]?.[0] || "active split")
       : watchingPrologue ? (cashSeen ? "Prologue · watching for Skip or the Gone Fishing title" : "Prologue · watching for Grab the cash or the Gone Fishing title")
       : "Watching for " + cueName;
-    if (!watchingStart && !cue && state.phase === "Running") {
+    if (activeProfile === "chapter2" || (!cue && state.phase === "Running")) {
       previousMatch = false;
       await waitForNextScan(passStartedAt, {active: false, fast: false});
       continue;
@@ -337,12 +390,12 @@ async function scan(run) {
         }
         ctx.putImageData(frame, 0, 0);
       }
-      if ((watchingSkip || (!watchingPrime && !["fire_sign", "gone_fishing", "ammu", "leave", "boutique", "strength", "island", "donnie", "stash", "marina", "sunbelt", "yacht", "swamped", "retirement", "tourist", "mission_title", "bucked"].includes(captureRegion)
+      if ((watchingSkip || (!watchingPrime && !["gone_fishing", "ammu", "leave", "boutique", "strength", "island", "donnie", "stash", "marina", "sunbelt", "yacht", "swamped", "retirement", "tourist", "mission_title", "bucked"].includes(captureRegion)
           && performance.now() - lastOcrAt < 2000)) && !hasTextLikeDetail()) {
         previousMatch = false;
-        if (watchingSkip && startBlocked) {
-          startedOn = undefined;
-          debug("Start", startLabel + " cleared. Autostart is ready again.");
+        if (watchingSkip && startedOnSkip) {
+          startedOnSkip = false;
+          debug("Start", "Skip cleared. Autostart is ready again.");
         }
         $("ocr").textContent = "Frame skipped · no text-like detail.";
         debug("Detector", "Frame skipped · no text-like detail.", {changeOnly: true});
@@ -354,13 +407,13 @@ async function scan(run) {
       if (run !== generation) return;
       if (revision !== routeRevision) continue;
       pendingScan = new AbortController();
-      const confirm = canConfirm && (singleMatch || watchingStart || cueId === 0 || cueId === 1 || previousMatch);
+      const confirm = canConfirm && (singleMatch || watchingSkip || cueId === 0 || cueId === 1 || previousMatch);
       let result = await request(target + (confirm ? "/confirm" : ""), {
         method:"POST", headers:scanHeaders, body:frame, signal: pendingScan.signal
       });
       if (run !== generation) return;
       if (revision !== routeRevision) continue;
-      previousMatch = !watchingStart && canConfirm && result.match && !result.split;
+      previousMatch = !watchingSkip && canConfirm && result.match && !result.split;
       let matchedCue = cueName;
       if (backupCue && canConfirm && !result.match) {
         const [tx, ty, tw, th] = regions[backupCue.region];
@@ -394,22 +447,22 @@ async function scan(run) {
         : "Frame received · expected cue absent.";
       debug("Detector", result.started ? "Start confirmed."
         : result.split ? "Split confirmed."
-        : watchingStart && result.match ? startLabel + (canConfirm ? " matched · LiveSplit was no longer reset." : " is still visible.")
+        : watchingSkip && result.match ? (canConfirm ? "Skip matched · LiveSplit was no longer reset." : "Skip is still visible.")
         : result.match ? (canConfirm ? "Cue matched · waiting for confirmation." : "Cue matched in preview.")
         : result.text ? "Frame checked · cue absent." : "Frame checked · no readable text.", {changeOnly: true});
       if ($("raw").checked && result.text && performance.now() - lastRawAt >= 1000) {
         debug("Raw read", result.text);
         lastRawAt = performance.now();
       }
-      if (watchingStart && startBlocked && !result.match) {
-        startedOn = undefined;
-        debug("Start", startLabel + " cleared. Autostart is ready again.");
+      if (watchingSkip && startedOnSkip && !result.match) {
+        startedOnSkip = false;
+        debug("Start", "Skip cleared. Autostart is ready again.");
       }
       if (result.started) {
-        startedOn = startRegion;
+        startedOnSkip = true;
         lastPhase = "Running";
-        $("status").textContent = "LiveSplit started · " + startLabel;
-        debug("Start", "LiveSplit started on the " + startLabel + ".");
+        $("status").textContent = "LiveSplit started · Skip prompt";
+        debug("Start", "LiveSplit started on the Skip prompt.");
       }
       if (result.split) {
         cashSeen = false;
@@ -423,7 +476,7 @@ async function scan(run) {
     }
     await waitForNextScan(passStartedAt, {
       active: activeScan,
-      fast: (watchingStart && !startBlocked) || (watchingPrologue && cashSeen)
+      fast: (watchingSkip && !startedOnSkip) || (watchingPrologue && cashSeen)
     });
   }
 }

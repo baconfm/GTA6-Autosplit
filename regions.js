@@ -1,6 +1,5 @@
 // Fractions of the gameplay image. Share the game feed without borders.
 export const regions = {
-  fire_sign: [.403, .396, .075, .116],
   skip: [.932, .945, .03, .03],
   cash: [.45, .943, .10, .031],
   gone_fishing: [.892, .948, .10, .034],

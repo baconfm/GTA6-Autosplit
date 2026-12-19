@@ -19,13 +19,12 @@ CUES = [
     ("Home Sweet Home title", "mission_title"),
     ("Discharge Time title", "mission_title"),
     ("Mention Brian's Retirement", "retirement"),
-    ("Fire extinguisher sign", "fire_sign"),
 ]
 SEGMENTS = [
     "Prologue", "Gone Fishing", "Gear Up", "Unwanted Attention",
     "Lab Fees", "Pipeworks", "Hey Arnold", "Feng Shui", "Island Dreams", "Coming Home",
     "Clean Up After Donnie", "Buck Me", "Down To Earth", "Clear Skies", "Day Release", "Done Gone",
-    "Recalibration", "Tourist Trap", "Home Sweet Home", "Swamped", "Discharge Time",
+    "Recalibration", "Tourist Trap", "Home Sweet Home", "Swamped",
 ]
 
 PRIMING_CUES = {
@@ -71,7 +70,7 @@ PROFILES = {
 }
 PROFILES["multi"] = {
     "label": "Multichapter (1 → 2)",
-    "order": [*PROFILES["chapter1"]["order"], 20],
+    "order": PROFILES["chapter1"]["order"].copy(),
     "fixedManual": PROFILES["chapter1"]["fixedManual"],
-    "manual": CHAPTER2_MANUAL,
+    "manual": [("Discharge Time", "Red MOTEL sign → fire sign or Map updated")] + CHAPTER2_MANUAL,
 }
