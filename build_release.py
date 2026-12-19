@@ -15,6 +15,7 @@ BASE_SHA256 = "70a5c3de2e90ffe17fb73762785f2c3f8d3e55f7e2cb00e145a4d08c97ac6614"
 PORTABLE_FILES = (
     "Start.cmd", "update.py", "update-repo.txt", "LICENSE",
     "Lucia%.lss", "Grand Theft Auto VI - Chapter I.lss",
+    "Grand Theft Auto VI - Chapters (Chapter 2).lss",
 )
 
 
@@ -57,7 +58,7 @@ def build(base, output, tag):
             archive.write(ROOT / name, name)
 
     with ZipFile(portable) as archive:
-        for name in ("runtime/python.exe", "ocr/tesseract.exe", "ocr/tessdata/eng.traineddata"):
+        for name in (*PORTABLE_FILES, "runtime/python.exe", "ocr/tesseract.exe", "ocr/tessdata/eng.traineddata"):
             archive.getinfo(name)
         if archive.testzip() or any(archive.read(k) != v for k, v in files.items()):
             raise ValueError("Portable ZIP verification failed.")

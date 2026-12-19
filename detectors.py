@@ -48,6 +48,45 @@ def matches(text, cue):
     return " " + " ".join(normalize(cue).split()) + " " in " " + " ".join(normalize(text).split()) + " "
 
 
+# 16 x 13 luminance sample of the motel FIRE sign, without the timer overlay.
+_FIRE_SIGN = base64.b64decode(
+    "Mzg1Njw+OjlBRUVIV1dERDM+ODpBPi8sLiswNzQ2ODk5doRvTUlfa0xGXlI8OD85N3JGOUlQa1dw"
+    "XXxuTlFfRjx0YkdCTmQ5WFRTSFJdXURBZlBFRU1naVxRYmBPXmREP2E0ME1PWDVXVUwyP2BxQkBa"
+    "Ni5RVl4rXlNmc0FihUFCRkFGTks+NUxVWmBCdItCRFhcWmRcXGZiXGdpSHmQRktgW1VcXXBzbnFq"
+    "ck9+lEU+QkI/TVJNR09JUFNKa3ZIO0VGSVFVTktNR0hSTExNQQ=="
+)
+
+
+def _centered(values):
+    mean = sum(values) / len(values)
+    return [v - mean for v in values]
+
+
+_FIRE_PATTERN = _centered(_FIRE_SIGN)
+_FIRE_ENERGY = sum(v*v for v in _FIRE_PATTERN)
+
+
+def fire_sign(frame):
+    with Image.open(io.BytesIO(frame)) as image:
+        patch = image.convert("RGB").resize((48, 42), Image.Resampling.BILINEAR)
+    # Check the red background across the sign, then compare the lettering
+    # with normalized correlation so brightness changes have little effect.
+    r, g, _ = patch.crop((12, 12, 36, 30)).resize((1, 1), Image.Resampling.BOX).getpixel((0, 0))
+    if r - g < 18:
+        return False
+    gray = patch.convert("L")
+    for x in range(4, 13):
+        for y in range(4, 13):
+            values = _centered(gray.crop((x, y, x + 32, y + 26)).resize((16, 13), Image.Resampling.BILINEAR).tobytes())
+            energy = sum(v*v for v in values)
+            if energy < len(values) * 25:
+                continue
+            dot = sum(a*b for a, b in zip(values, _FIRE_PATTERN))
+            if dot >= .72 * (_FIRE_ENERGY * energy) ** .5:
+                return True
+    return False
+
+
 def gone_fishing_title(frame):
     with Image.open(io.BytesIO(frame)) as image:
         red, green, blue = image.convert("RGB").split()

@@ -19,18 +19,35 @@ CUES = [
     ("Home Sweet Home title", "mission_title"),
     ("Discharge Time title", "mission_title"),
     ("Mention Brian's Retirement", "retirement"),
+    ("Fire extinguisher sign", "fire_sign"),
 ]
 SEGMENTS = [
     "Prologue", "Gone Fishing", "Gear Up", "Unwanted Attention",
     "Lab Fees", "Pipeworks", "Hey Arnold", "Feng Shui", "Island Dreams", "Coming Home",
     "Clean Up After Donnie", "Buck Me", "Down To Earth", "Clear Skies", "Day Release", "Done Gone",
-    "Recalibration", "Tourist Trap", "Home Sweet Home", "Swamped",
+    "Recalibration", "Tourist Trap", "Home Sweet Home", "Swamped", "Discharge Time",
 ]
 
 PRIMING_CUES = {
     "island": ("escort", "Escort the bachelor party to the boat"),
     "bucked": ("pack", "Pack Donnie's belongings"),
 }
+
+CHAPTER2_MANUAL = [(name, "Manual split") for name in (
+    "Just Moved in",
+    "New Look",
+    "How Do I Look?",
+    "Overnight Charges",
+    "Girls' Trip",
+    "Moses",
+    "Daily Driver",
+    "Slam Dunk",
+    "Breakfast Run",
+    "Coffee Break ($15k)",
+    "Afternoon Delight",
+    "Checking Out",
+    "Welcome To Vice City",
+)]
 
 PROFILES = {
     "lucia": {
@@ -46,4 +63,15 @@ PROFILES = {
             "Discharge Time",
         )],
     },
+    "chapter2": {
+        "label": "Chapter 2",
+        "order": [],
+        "manual": CHAPTER2_MANUAL,
+    },
+}
+PROFILES["multi"] = {
+    "label": "Multichapter (1 → 2)",
+    "order": [*PROFILES["chapter1"]["order"], 20],
+    "fixedManual": PROFILES["chapter1"]["fixedManual"],
+    "manual": CHAPTER2_MANUAL,
 }

@@ -6,7 +6,7 @@ import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from detectors import OBJECTIVE_COLORS, cash_objective, matches, gone_fishing_title, read_boutique, swamped_title, read_leave, read_prompt, skip_prompt, truck_objective
+from detectors import OBJECTIVE_COLORS, cash_objective, fire_sign, matches, gone_fishing_title, read_boutique, swamped_title, read_leave, read_prompt, skip_prompt, truck_objective
 from route import CUES, PRIMING_CUES, PROFILES, SEGMENTS
 
 ROOT = Path(__file__).resolve().parent
@@ -24,6 +24,10 @@ def category_profile(category):
         return "lucia"
     if label in {"chapter 1", "chapter i"}:
         return "chapter1"
+    if label in {"chapter 2", "chapter ii", "chapters (chapter 2)", "ch2", "ch 2"}:
+        return "chapter2"
+    if re.match(r"^(?:multi[ -]?chapter|(?:chapters?|ch)\s*(?:1|i)\s*(?:&|and|\+|/|-|→)\s*(?:(?:chapter|ch)\s*)?(?:2|ii))\b", label):
+        return "multi"
     return None
 
 
@@ -39,6 +43,11 @@ def livesplit(expected=None, *, start=False, detect_category=False, expected_pro
 
             phase = read("getcurrenttimerphase")
             category = read("getcategoryname") if detect_category or expected_profile else ""
+            # Chapter-specific runs share the category "Chapters" in LiveSplit.
+            if category.strip().casefold() == "chapters":
+                metadata = json.loads(read("getcategoryvariables"))
+                variables = metadata.get("Variables") or metadata.get("variables") or {}
+                category = variables.get("Chapter") or variables.get("chapter") or category
             profile = category_profile(category)
             if start:
                 if phase != "NotRunning" or (expected_profile and profile != expected_profile):
@@ -118,11 +127,11 @@ class Handler(BaseHTTPRequestHandler):
                 if "missionOrder" in data:
                     order = data["missionOrder"]
                     profile = data.get("profile", "lucia")
-                    if profile not in PROFILES:
-                        raise ValueError("Choose Lucia% or Chapter 1.")
+                    if profile not in {"lucia", "chapter1", "multi"}:
+                        raise ValueError("Choose a supported category.")
                     if not isinstance(order, list) or any(type(i) is not int for i in order) or sorted(order) != sorted(PROFILES[profile]["order"]):
                         raise ValueError("Include each automatic split exactly once.")
-                    key = "missionOrder" if profile == "lucia" else "chapter1MissionOrder"
+                    key = "missionOrder" if profile == "lucia" else profile + "MissionOrder"
                     update = {key: order}
                 else:
                     url, source = data["obsUrl"].strip(), data["obsSource"].strip()
@@ -131,7 +140,7 @@ class Handler(BaseHTTPRequestHandler):
                     update = {"obsUrl": url, "obsSource": source}
                     if "profile" in data:
                         if data["profile"] != "auto" and data["profile"] not in PROFILES:
-                            raise ValueError("Choose Lucia% or Chapter 1.")
+                            raise ValueError("Choose a supported category.")
                         update["profile"] = data["profile"]
                     if "autoStart" in data:
                         if type(data["autoStart"]) is not bool:
@@ -167,7 +176,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.json({"error": "Could not write settings.json in the companion folder."}, 500)
             return
         route = re.fullmatch(r"/scan/([0-9]{1,2})/([0-9]{1,2})(?:/(confirm))?", self.path)
-        start_route = self.path in {"/scan/skip", "/scan/skip/confirm"}
+        start_route = re.fullmatch(r"/scan/(skip|fire_sign)(/confirm)?", self.path)
         cash_route = self.path == "/scan/prologue/cash"
         prime_route = re.fullmatch(r"/scan/prime/(island|bucked)", self.path)
         prologue_skip = re.fullmatch(r"/scan/prologue/skip/([0-9]{1,2})", self.path)
@@ -202,8 +211,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.json({"match": hit, **state})
                 return
             if start_route:
-                hit = skip_prompt(frame)
-                text = "Image matched · Skip" if hit else ""
+                chapter2 = start_route[1] == "fire_sign"
+                if expected_profile and chapter2 != (expected_profile == "chapter2"):
+                    self.json({"match": False, "text": "Start cue does not match the category."})
+                    return
+                hit = fire_sign(frame) if chapter2 else skip_prompt(frame)
+                text = ("Fire extinguisher sign" if chapter2 else "Image matched · Skip") if hit else ""
                 state = livesplit(start=True, **profile_guard) if hit and self.path.endswith("/confirm") else {}
                 self.json({"text": text, "match": hit, **state})
                 return
@@ -218,6 +231,9 @@ class Handler(BaseHTTPRequestHandler):
                 text = read_prompt(frame, "6")
                 hit = all(matches(text, phrase) for phrase in
                           ("Ammu-Nations", "will expand", "their stock as you purchase more weapons"))
+            elif CUES[index][1] == "fire_sign":
+                hit = expected_profile in (None, "multi") and fire_sign(frame)
+                text = "Fire extinguisher sign matched" if hit else "Looking for the fire extinguisher sign."
             elif CUES[index][1] == "swamped":
                 hit = swamped_title(frame)
                 text = "Swamped title matched" if hit else "Looking for the Swamped title at bottom right."
