@@ -199,27 +199,17 @@ function waitForNextScan(passStartedAt, {active, fast}) {
   return new Promise(resolve => setTimeout(resolve, delay));
 }
 
-// Stack both end cues from one capture so a missed fire sign costs no extra frame.
-async function chapterFrame(source, primed) {
+function mapFrame(source) {
   const width = source.videoWidth || source.naturalWidth;
   const height = source.videoHeight || source.naturalHeight;
-  function draw(x, y, w, h, destY = 0) {
-    ctx.drawImage(source, x * width / 2560, y * height / 1440,
-      w * width / 2560, h * height / 1440, 0, destY, w, h);
-  }
-  canvas.width = primed ? 288 : 320;
-  canvas.height = primed ? 256 : 304;
-  if (primed) {
-    draw(944, 568, 288, 192);
-    draw(2208, 352, 256, 64, 192);
-  } else {
-    draw(1840, 840, 320, 304);
-  }
+  canvas.width = 232;
+  canvas.height = 40;
+  ctx.drawImage(source, 2224 * width / 2560, 368 * height / 1440,
+    232 * width / 2560, 40 * height / 1440, 0, 0, 232, 40);
   return new Promise(resolve => canvas.toBlob(resolve, "image/png"));
 }
 
 async function scan(run) {
-  let motelUntil = 0;
   let scannedRevision = -1;
   let previousTarget;
   let previousMatch = false;
@@ -243,7 +233,6 @@ async function scan(run) {
     if (mode === "auto" && (state.error || state.profile !== activeProfile)) {
       $("status").textContent = state.error ? "Preview only · " + state.error
         : "Preview only · waiting for a supported LiveSplit category.";
-      motelUntil = 0;
       previousMatch = previousBackupMatch = false;
       await waitForNextScan(passStartedAt, {active: false, fast: false});
       continue;
@@ -253,7 +242,6 @@ async function scan(run) {
     const fixedManual = new Map(profile.fixedManual ?? []);
     if (scannedRevision !== revision) {
       scannedRevision = revision;
-      motelUntil = 0;
       previousMatch = previousBackupMatch = cashSeen = false;
       primedPosition = undefined;
       debug("Category", profile.label);
@@ -274,35 +262,28 @@ async function scan(run) {
     const chapterStart = activeProfile === "chapter2" && state.phase === "NotRunning" && autoStart.checked;
     const transition = activeProfile === "multi" && state.ready && state.index === order.length;
     if (!state.error && (chapterStart || transition)) {
-      const primed = performance.now() < motelUntil;
-      $("status").textContent = primed ? "Motel spotted · watching for fire sign or Map updated"
-        : "Watching for the red MOTEL sign";
+      $("status").textContent = "Watching for Map updated";
       const source = obs ? await obsFrame(obs, obsSource) : video;
       if (run !== generation) return;
       if (revision !== routeRevision) continue;
-      const body = await chapterFrame(source, primed);
+      const body = await mapFrame(source);
       if (run !== generation) return;
-      if (revision !== routeRevision || (primed && performance.now() >= motelUntil)) continue;
+      if (revision !== routeRevision) continue;
       const headers = {"Content-Type": "image/png"};
       if (mode === "auto") headers["X-Expected-Profile"] = activeProfile;
       const action = chapterStart ? "start" : "split";
       pendingScan = new AbortController();
-      const result = await request("/scan/chapter2/" + (primed ? action : "prime"),
+      const result = await request("/scan/chapter2/" + action,
         {method: "POST", headers, body, signal: pendingScan.signal});
       if (run !== generation) return;
       if (revision !== routeRevision) continue;
-      if (!primed && result.match) {
-        motelUntil = performance.now() + 20000;
-        debug("Detector", "Red MOTEL sign matched. Watching for the fire sign or Map updated.");
-      } else if (primed && result.match) {
-        motelUntil = 0;
+      if (result.match) {
         debug("Chapter 2", result.text + (result.started ? " · started" : result.split ? " · split" : " · timer changed"));
       }
       $("ocr").textContent = result.text;
-      await waitForNextScan(passStartedAt, {active: true, fast: motelUntil > 0});
+      await waitForNextScan(passStartedAt, {active: true, fast: true});
       continue;
     }
-    motelUntil = 0;
     const previewIndex = cue ? state.index : 0;
     const watchingSkip = activeProfile !== "chapter2" && autoStart.checked && lastPhase === "NotRunning";
     const backupCue = cueId === 4

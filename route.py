@@ -72,5 +72,5 @@ PROFILES["multi"] = {
     "label": "Multichapter (1 → 2)",
     "order": PROFILES["chapter1"]["order"].copy(),
     "fixedManual": PROFILES["chapter1"]["fixedManual"],
-    "manual": [("Discharge Time", "Red MOTEL sign → fire sign or Map updated")] + CHAPTER2_MANUAL,
+    "manual": [("Discharge Time", "Map updated")] + CHAPTER2_MANUAL,
 }

@@ -6,7 +6,7 @@ import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from detectors import chapter2_trigger, motel_sign, OBJECTIVE_COLORS, cash_objective, matches, gone_fishing_title, read_boutique, swamped_title, read_leave, read_prompt, skip_prompt, truck_objective
+from detectors import chapter2_trigger, OBJECTIVE_COLORS, cash_objective, matches, gone_fishing_title, read_boutique, swamped_title, read_leave, read_prompt, skip_prompt, truck_objective
 from route import CUES, PRIMING_CUES, PROFILES, SEGMENTS
 
 ROOT = Path(__file__).resolve().parent
@@ -108,7 +108,16 @@ class Handler(BaseHTTPRequestHandler):
                 self.json({"error": "Could not read settings.json."}, 500)
         elif self.path in {"/status", "/status?category=1"}:
             try:
-                self.json(livesplit(detect_category=self.path.endswith("?category=1")))
+                auto = self.path.endswith("?category=1")
+                try:
+                    state = livesplit(detect_category=auto)
+                except (TimeoutError, ValueError):
+                    if not auto:
+                        raise
+                    # Older servers may answer timer queries only. Never guess a route.
+                    state = livesplit()
+                    state["category"] = "LiveSplit did not report a category"
+                self.json(state)
             except (OSError, ValueError) as error:
                 self.json({"error": "Check LiveSplit's TCP server on port 16834.",
                            "detail": str(error)}, 503)
@@ -177,7 +186,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.json({"error": "Could not write settings.json in the companion folder."}, 500)
             return
         route = re.fullmatch(r"/scan/([0-9]{1,2})/([0-9]{1,2})(?:/(confirm))?", self.path)
-        chapter_route = re.fullmatch(r"/scan/chapter2/(prime|start|split)", self.path)
+        chapter_route = re.fullmatch(r"/scan/chapter2/(start|split)", self.path)
         start_route = self.path in {"/scan/skip", "/scan/skip/confirm"}
         cash_route = self.path == "/scan/prologue/cash"
         prime_route = re.fullmatch(r"/scan/prime/(island|bucked)", self.path)
@@ -201,10 +210,6 @@ class Handler(BaseHTTPRequestHandler):
             profile_guard = {"expected_profile": expected_profile} if expected_profile else {}
             if chapter_route:
                 action = chapter_route[1]
-                if action == "prime":
-                    hit = motel_sign(frame)
-                    self.json({"match": hit, "text": "Red MOTEL sign" if hit else "Looking for the red MOTEL sign"})
-                    return
                 required = "chapter2" if action == "start" else "multi"
                 text = chapter2_trigger(frame)
                 state = {}
@@ -213,7 +218,7 @@ class Handler(BaseHTTPRequestHandler):
                         state = livesplit(start=True, **profile_guard)
                     else:
                         state = livesplit(CHAPTER_BOUNDARY, **profile_guard)
-                self.json({"match": bool(text), "text": text or "Watching for fire sign or Map updated", **state})
+                self.json({"match": bool(text), "text": text or "Watching for Map updated", **state})
                 return
             if cash_route:
                 self.json({"match": cash_objective(frame, objective_color)})

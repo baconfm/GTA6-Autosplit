@@ -60,25 +60,6 @@ def _template(encoded):
     return pattern, sum(v * v for v in pattern)
 
 
-_MOTEL = _template(
-    "kZSTkpWKjJGSkpGRjIGQl6Skn6aoqKCdo6OUlJB/a4Z7b4KNmp+SjZaWmZaNlJaYlJecoZGTi4Vd"
-    "fYVffIifj2+IlJCVlpCRkoyMioeIkJWKbVdweGB7dX+DVmWSkJF+h4+UiJOPiomLkYlWZnhlXHJR"
-    "eYlcVo54doiOj5l9j4t7iXyDgVxzeXBWaExohWlXiXZykpWQjYKFen+Oc3l+foJ0fl1yX3aVemqL"
-    "dW+OmIWRfYF9fI91fYKNkIWBfYB+gIh3gYmIcoiTe4uKiYV9j5WckI2JhYWDgH56e3qAhop/goqa"
-    "loKTjIKHnp6ehoKFkJqVjId4eHt9goF/g4SJkKCQing="
-)
-_FIRE = _template(
-    "Nj04OTw+PD5ESkdIWVdFQy44NDc/PTIwMzE3PTw9PTs7a3JjTEZQU0A+SEM6Nzo0O29VSUxQamdq"
-    "YHxuS01XRD5wUj5FTmA9WVZWTlFZWkZAaVpMR05oYlpUYFtTXmFFPl03NEpNWENWVU9ARV9oRD1c"
-    "ODRRVFozWlRcW0Jke0U/RTw+TUxDNVBWYGlHcoFFQVVYWl5YV11dWmNiSXuHSkZdW1hdXmxwaW5q"
-    "b1B+iEk+SUVGUFNVUldSWFpOc3pLMEJDQ09SSEFFQkVJSlBRQg=="
-)
-_FIRE_MOVING = _template(
-    "HDs5P0tGOzg8PDxBSkk+PSs/Q0ZKQDItLCkvMS8wMi9Jg31fU0tdXj9GVUczNDszSGtCOktQVU5V"
-    "U11RP0NNPEZsVDdDSUw9RENCPEFISjpAUjswQUNPUUE/RkA6SFA3OEYnKz8/Ni49PDQpL0lcNjM7"
-    "JCg8PjMnQTxJUi9OZDQvLy4xNzEpKzU2OTwuW2c1Mzg4Nz83PEI6PUJGMlxoNTI4NC81Nz1APj4+"
-    "QjJcZTMiJSUmLi4pKCspLS8uPD4vJCUmKS0tKysrKS41MDI0Kg=="
-)
 _MAP_UPDATED = _template(
     "GRoXGRkaGhkaGxwSESElJSQkIyMjIyMkJSQkIREdJiYmHyAvNVsxMTEqKG9ICwQFBQUICDUxJCAg"
     "HxgXUSwaGhxaJxsbGxISICUlJCMjIyMkJCMlJSYiEx4mJiEoMExUNTExLC1SMgwFBAUFCAg0NCpI"
@@ -104,43 +85,10 @@ def _similar(patch, reference, threshold):
     return dot >= threshold * (energy * ref_energy) ** .5
 
 
-def _red_background(patch):
-    r, g, _ = patch.resize((1, 1), Image.Resampling.BOX).getpixel((0, 0))
-    return r - g >= 14
-
-
-def motel_sign(frame):
-    # The red roof sign moves vertically across the lower-right crop.
-    with Image.open(io.BytesIO(frame)) as image:
-        strip = image.convert("RGB").resize((80, 76), Image.Resampling.BILINEAR)
-    for y in range(57):
-        sign = strip.crop((12, y, 64, y + 20))
-        if _red_background(sign):
-            patch = sign.convert("L").resize((26, 10), Image.Resampling.BILINEAR)
-            if _similar(patch, _MOTEL, .74):
-                return True
-    return False
-
-
 def chapter2_trigger(frame):
-    # app.js stacks two crops from the same capture. Check the fire sign
-    # first, including its shifted position as the camera begins moving.
     with Image.open(io.BytesIO(frame)) as image:
-        if image.size != (288, 256):
-            return ""
-        signs = image.crop((0, 0, 288, 192)).convert("RGB").resize((72, 48), Image.Resampling.BILINEAR)
-        notice = image.crop((16, 208, 248, 248)).convert("L")
-    for cx, cy, ref in ((30, 8, _FIRE), (14, 14, _FIRE_MOVING), (22, 11, _FIRE)):
-        for y in range(cy - 3, cy + 4):
-            for x in range(cx - 4, cx + 5):
-                sign = signs.crop((x, y, x + 32, y + 26))
-                if _red_background(sign):
-                    patch = sign.convert("L").resize((16, 13), Image.Resampling.BILINEAR)
-                    if _similar(patch, ref, .72):
-                        return "Fire extinguisher sign"
-    if _similar(notice.resize((58, 10), Image.Resampling.BILINEAR), _MAP_UPDATED, .65):
-        return "Map updated"
-    return ""
+        notice = image.convert("L").resize((58, 10), Image.Resampling.BILINEAR)
+    return "Map updated" if _similar(notice, _MAP_UPDATED, .65) else ""
 
 
 def gone_fishing_title(frame):
