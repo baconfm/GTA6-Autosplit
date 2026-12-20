@@ -60,6 +60,25 @@ def _template(encoded):
     return pattern, sum(v * v for v in pattern)
 
 
+_GIRLS_TRIP = _template(
+    "Q1JLMxMJCwoKDg8SJzEvJB0oPz4+RUVFSUtHREZGRUZERkpLTExMTExLSks/S0ItDwoMCQcQFBcm"
+    "LS8qIio/QEFFRUVHSEpJSUpKSEZHSElJS0xMSkpLSj9HPSoXIR4PEBgVJC8vLCsiKTtAPzw7O0Y/"
+    "P0NAOEREQEE+PDxBQUVJSUtKQEY6JlGFeytDWyp9hmguZjskT4d7N18/RTpojGozf4NmNGlGUYd/"
+    "T0hJSUlAQjEheFlqN1JuModhhTN4RiNkfWc3WDxFPEaNRzqHXoM3eU5ce29qQ0lIST84JB59XGIz"
+    "VXE1lY58MHhJLUuKazQ3O0ZGRoZEQ5GLfzd6TVuThVRBSEhJNikeHHxdhkpVcjaMfG4veEwwNU+J"
+    "SUFGSEdGhUNDiHZxN3tOXHo+PklKSUklHBkVZn+GOE9rNIJPeTJ8fUNaf4ZDQkdJSESBQ0J8SXs2"
+    "dktYbEBKS0tJSBsYFBIdPTEUIy0eOyY7ITxKNTJKRTxGR0hHOUM5OEEtRSg7NDY7QEpMTEpJGxkW"
+    "EwsKCw4UFxwhKSgrLzA1OTk/RkhGRkhFRElJRkhJSEREREVJTE5NSkkdGxgXDAcIDBASEhUbISks"
+    "LDE4PEFHSklISEhISEhISUtLR0VISEhLTk1KSw=="
+)
+
+
+def girls_trip_title(frame):
+    with Image.open(io.BytesIO(frame)) as image:
+        title = image.convert("L").resize((44, 11), Image.Resampling.BILINEAR)
+    return _similar(title, _GIRLS_TRIP, .74)
+
+
 _MAP_UPDATED = _template(
     "GRoXGRkaGhkaGxwSESElJSQkIyMjIyMkJSQkIREdJiYmHyAvNVsxMTEqKG9ICwQFBQUICDUxJCAg"
     "HxgXUSwaGhxaJxsbGxISICUlJCMjIyMkJCMlJSYiEx4mJiEoMExUNTExLC1SMgwFBAUFCAg0NCpI"
@@ -101,6 +120,83 @@ def gone_fishing_title(frame):
     return title_mask_matches(mask, 80, (GONE_FISHING,))
 
 
+_MOSES = base64.b64decode(
+    "wYPg8Pw+44/x+P5/447z/PB3/45z3OBz/45x4Px4/45x8Px+/45w+Pw/4Y5wPOAP4Y5zvOB34Y7z/PB34Y/x+Px/4YPg8Pw+"
+)
+
+
+_SLAM_DUNK = base64.b64decode(
+    "HAAAAAAAAAAADH44HBzAP85zjH5+OD4/4D/e89z+fng+P+A///P+/n54Pz/gP/9z/v5+eD8/4D//c/7+"
+    "f3h/P+A//3P+/n98fz/gP//z/v//fH888D/f8/7//z5/POA/z/P+/34//xzgP4fznP8AAAAYAA4AAAAA"
+)
+
+
+_BREAKFAST_RUN = base64.b64decode(
+    "fHx8IADwAfPA/AYC/v78cPn44/fA/u7n/v748Pnw4/fA/v7///748Pnx4/PA/v7///74+Pnx8+PA"
+    "/v///v78+Pnx8+PA/v///v74+Pnx8fPA/v////7w/Pnj8/PA/v////74/f3j+/PB/v7//v7//f3j"
+    "+/PA/v7//P7///3D++HA7n5nOGAADAAAAAAAAAAA"
+)
+
+
+def pink_title(frame, reference):
+    with Image.open(io.BytesIO(frame)) as image:
+        red, green, _ = image.convert("RGB").split()
+    mask = ImageChops.subtract(red, green).point(lambda n: 255 if n > 45 else 0)
+    return title_mask_matches(mask, len(reference) * 8 // 12, (reference,))
+
+
+def slam_dunk_title(frame):
+    return pink_title(frame, _SLAM_DUNK)
+
+
+_AFTERNOON_SMALL = base64.b64decode("8ACBgf7wAAAAAAAAAAAA8eHHg///4AEAAIAAAAHG8fHvg+//4AOAAIAAABnO8fvvi+//9wOAGIAAMf3e8f/ni+f/97OAOMCAMfyf8f/ng+H/57PAOMHAc/wO+//vg+H/5/PAOMPAd/wG+/vPg+n/9/eAON/Ac/yA++OPj+3+Z/eAGE/AMfiAcAGHjczwAPOAAAAAAAAAYAEDDYxwAHEAAAAAAAAAQAAAAABgAAAAAAAAAAAA")
+
+_AFTERNOON_DELIGHT = base64.b64decode(
+    "GAAAYOc4AAAAAAAAAAAAOBgwYHe/uACAAAAAAADEPHhx4HP/+AjADMAAGB3uPPzz4vP/+YjADMBgGN3vPP/z4/P/+8jgDuBgGfzPPD/w4vH/+8zgDmDgHfwPHv7z4PB/+93ADmDgHfwAnP7z4vJ/+/3ADGfgPfzAHPzz5vM/2/3ADGfgHdzgHGBx4nM/Ef3ADCLgGJjAHAAgQmMYABiAAAAAAAAACAAAAgAAAAAAAAAAAAAA"
+)
+
+
+def afternoon_delight_title(frame):
+    # Reject warm highlights behind the pink letters.
+    with Image.open(io.BytesIO(frame)) as image:
+        r, g, b = image.convert("RGB").split()
+    pink = ImageChops.darker(ImageChops.subtract(r, g), ImageChops.subtract(b, g))
+    return title_mask_matches(pink.point(lambda n: 255 if n > 26 else 0), 120, (_AFTERNOON_DELIGHT, _AFTERNOON_SMALL))
+
+
+def breakfast_run_title(frame):
+    return pink_title(frame, _BREAKFAST_RUN)
+
+
+_CHECKING_OUT = base64.b64decode(
+    "eGc/HxzEIw8APDM//Gc/H53Ocx+A/nM/7mc8O5+OcxvA7nMezmc4O5+OexmA7nMOxH8+OR+OfzgA7nMOwH8/OB+OfzuA7nMOwH8+OB+OfzvA7nMOxHc4OR+OfzvA5nMOzGc4O52OdxnA7nMO7Gc8O53OdxvA7jcOfGc/Hx3Ocx+A/j8OeGc/HxzEIQ8APB4M"
+)
+
+
+_WELCOME_VICE_CITY = (
+    base64.b64decode("wz4wPD4gh4D48AzMPDwDwz8jwz4wfj4wj4D4+AzOfjwH4z8z2zgwbnc5jgBx3AzOfjAHcx422zAwZnM/jABhnAzOZjAGcwweXz4wZGM/jwBhnA+OYDwGIwwefz4wYGM/j4BhnA+OYDwGAwwefzAwYGM3jgBhnAeOYDAGAwwMfzAwZGcwjABhnAeOYDAGIwwMfzAwZncwjABhnAeOZjAGcwwMdjgwbnYwjgBh3AeOfjAHcwwMdj48fD4wj4Bg+AOOfjwD4wwMZj48OBwwh4Ag8AMMPDwBwwwM"),
+    base64.b64decode("ABgAOBgAAwBwcAAADBwAwA8AgjwgfDwwhwBw+AxGHhwB4Q8RgjwgfD44hwBw+AzOPhwB8Q8bvjAgxCc9hgBgjAfOchgBMQcf/jggwCc/hgAgjAfOcBgDAQYP/jxgwCc/hwAgjAfOcBwDAQYO/jxgwCc/hwAgjAfOcBwDAQcO/jAgwCcxhgAgjAeOcBgDAQcO/jAgxCcwhAAgjAeOchABMQYO/Dgw/D8whgAg/AOOfhgB8QQO/Dw4/D4whwAg/AOGfhwB8QQGRDw8fDwghwAg+AOCPhwB8QQC"),
+)
+
+
+def welcome_vice_city_title(frame):
+    with Image.open(io.BytesIO(frame)) as image:
+        mask = image.convert("L").point(lambda n: 255 if n >= 145 else 0)
+    return title_mask_matches(mask, 144, _WELCOME_VICE_CITY)
+
+
+def checking_out_title(frame):
+    with Image.open(io.BytesIO(frame)) as image:
+        mask = image.convert("L").point(lambda n: 255 if n >= 145 else 0)
+    return title_mask_matches(mask, 96, (_CHECKING_OUT,))
+
+
+def moses_title(frame):
+    with Image.open(io.BytesIO(frame)) as image:
+        mask = image.convert("L").point(lambda n: 255 if n >= 145 else 0)
+    return title_mask_matches(mask, 48, (_MOSES,))
+
+
 def swamped_title(frame):
     with Image.open(io.BytesIO(frame)) as image:
         # Luminance keeps both white and yellow letters while excluding the glow.
@@ -108,12 +204,31 @@ def swamped_title(frame):
     return title_mask_matches(mask, 64, SWAMPED)
 
 
-def title_mask_matches(mask, columns, references):
+_COFFEE_ROWS = (
+    (0, 2, base64.b64decode("89jx5vBmM/v7+PPm8Gcz+/v68/b4ZzOf23vz99B3M4/7f/P/wHczzvt/s//w9zPO+2+z//j3M87bb7P/+PczDttvs//Y9zMO+++/9vj/s877zb/28P+/7vHNveZwn7/E")),
+    (31, 47, base64.b64decode("/DOMjB83Hn78c6zMHzc/fv5zvMwbNzd37nn87Bs3d3f+efz8HD93f/55/PwfP3d//Hn8/A8/d37w+fz8Bzd3eOD5/NwbN3dw4P3czD83P3Dh/dzMHzc/cGCMyMQfMx4w")),
+    (42, 92, base64.b64decode("AAAAADgAAADDud/AfnHu/ue53+D+ce7+/7nc4O5x7vb/udzg5nHu/v+53ODgce7+/7nc4OBx7v7Dudzg4HHu98O53uDmce73w7/f4O55/v/Dn5/Afn78/sOPH4A8fHx8")),
+)
+
+
+def coffee_choices(frame):
+    # Compare only the three labels. Allow one row to be obscured or highlighted.
+    with Image.open(io.BytesIO(frame)) as image:
+        menu = image.convert("L").resize((140, 126), Image.Resampling.BILINEAR)
+    hits = 0
+    for x, y, reference in _COFFEE_ROWS:
+        row = menu.crop((x, y, 140, y + 32))
+        mask = row.point(lambda n: 255 if n > 45 else 0)
+        hits += title_mask_matches(mask, 64, (reference,), max_width=.98)
+    return hits >= 2
+
+
+def title_mask_matches(mask, columns, references, *, max_width=.90):
     box = mask.getbbox()
     if not box:
         return False
     width, height = box[2] - box[0], box[3] - box[1]
-    if not (.67 <= width / mask.width <= .90 and .38 <= height / mask.height <= .65):
+    if not (.67 <= width / mask.width <= max_width and .38 <= height / mask.height <= .65):
         return False
     bits = mask.crop(box).resize((columns, 12), Image.Resampling.BILINEAR).point(
         lambda n: 255 if n >= 110 else 0

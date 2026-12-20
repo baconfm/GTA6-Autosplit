@@ -6,15 +6,15 @@ import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from detectors import chapter2_trigger, OBJECTIVE_COLORS, cash_objective, matches, gone_fishing_title, read_boutique, swamped_title, read_leave, read_prompt, skip_prompt, truck_objective
-from route import CUES, PRIMING_CUES, PROFILES, SEGMENTS
+from detectors import welcome_vice_city_title, checking_out_title, afternoon_delight_title, coffee_choices, breakfast_run_title, slam_dunk_title, moses_title, girls_trip_title, chapter2_trigger, OBJECTIVE_COLORS, cash_objective, matches, gone_fishing_title, read_boutique, swamped_title, read_leave, read_prompt, skip_prompt, truck_objective
+from route import MISSION_EVENTS, CUES, PRIMING_CUES, PROFILES, SEGMENTS
 
 ROOT = Path(__file__).resolve().parent
 SETTINGS_FILE = ROOT / "settings.json"
 WEB_PORT = 8796
 LIVE_PORT = 16834
 CHAPTER_BOUNDARY = len(PROFILES["multi"]["order"]) + len(PROFILES["multi"]["fixedManual"])
-SCAN_POSITIONS = max(len(profile["order"]) + len(profile.get("fixedManual", []))
+SCAN_POSITIONS = max(len(profile["order"]) + len(profile.get("fixedManual", [])) + len(profile.get("chapter2Order", []))
                      for profile in PROFILES.values())
 LOCK = threading.Lock()
 
@@ -59,7 +59,7 @@ def livesplit(expected=None, *, start=False, detect_category=False, expected_pro
                 return {"started": True}
             index = int(read("getsplitindex"))
             name = read("getcurrentsplitname") if phase == "Running" else ""
-            ready = 0 <= index <= CHAPTER_BOUNDARY and phase == "Running"
+            ready = 0 <= index < SCAN_POSITIONS and phase == "Running"
             sent = (expected is not None and ready and index == expected
                     and (not expected_profile or profile == expected_profile))
             if sent:
@@ -97,7 +97,7 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path in {"/app.js", "/regions.js", "/obs.js", "/debug.js", "/route-editor.js"}:
             self.reply((ROOT / self.path[1:]).read_bytes(), "text/javascript; charset=utf-8")
         elif self.path == "/cues":
-            self.json({"cues": CUES, "segments": SEGMENTS, "profiles": PROFILES,
+            self.json({"cues": CUES, "segments": SEGMENTS, "events": MISSION_EVENTS, "profiles": PROFILES,
                        "autoStart": True, "prologueSequence": True, "primingCues": PRIMING_CUES})
         elif self.path == "/settings":
             try:
@@ -253,6 +253,30 @@ class Handler(BaseHTTPRequestHandler):
                 text = read_prompt(frame, "6")
                 hit = all(matches(text, phrase) for phrase in
                           ("Ammu-Nations", "will expand", "their stock as you purchase more weapons"))
+            elif CUES[index][1] == "coffee_choices":
+                hit = coffee_choices(frame)
+                text = "Coffee Break choices matched" if hit else "Looking for the three location choices."
+            elif CUES[index][1] == "welcome_vice_city":
+                hit = welcome_vice_city_title(frame)
+                text = "Welcome to Vice City title matched" if hit else "Looking for the Welcome to Vice City title at bottom right."
+            elif CUES[index][1] == "checking_out":
+                hit = checking_out_title(frame)
+                text = "Checking Out title matched" if hit else "Looking for the Checking Out title at bottom right."
+            elif CUES[index][1] == "afternoon_delight":
+                hit = afternoon_delight_title(frame)
+                text = "Afternoon Delight title matched" if hit else "Looking for the Afternoon Delight title at bottom right."
+            elif CUES[index][1] == "breakfast_run":
+                hit = breakfast_run_title(frame)
+                text = "Breakfast Run title matched" if hit else "Looking for the Breakfast Run title at bottom right."
+            elif CUES[index][1] == "slam_dunk":
+                hit = slam_dunk_title(frame)
+                text = "Slam Dunk title matched" if hit else "Looking for the Slam Dunk title at bottom right."
+            elif CUES[index][1] == "moses":
+                hit = moses_title(frame)
+                text = "Moses title matched" if hit else "Looking for the Moses title at bottom right."
+            elif CUES[index][1] == "girls_trip":
+                hit = girls_trip_title(frame)
+                text = "Girls' Trip title matched" if hit else "Looking for the Girls' Trip title at bottom right."
             elif CUES[index][1] == "swamped":
                 hit = swamped_title(frame)
                 text = "Swamped title matched" if hit else "Looking for the Swamped title at bottom right."
@@ -267,7 +291,7 @@ class Handler(BaseHTTPRequestHandler):
                 region = CUES[index][1]
                 if region == "leave":
                     text = read_leave(frame)
-                elif region in {"island", "donnie", "stash", "mission_title", "retirement"}:
+                elif region in {"island", "donnie", "stash", "mission_title", "retirement", "pendant"}:
                     text = read_prompt(frame, "7")
                 elif region in {"marina", "sunbelt", "yacht"}:
                     text = read_prompt(frame, "6")

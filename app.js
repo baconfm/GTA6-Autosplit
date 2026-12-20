@@ -245,22 +245,30 @@ async function scan(run) {
       previousMatch = previousBackupMatch = cashSeen = false;
       primedPosition = undefined;
       debug("Category", profile.label);
-      debug("Route", order.map((id, position) => id === null ? fixedManual.get(position) : route.segments[id]).join(" → "));
+      debug("Route", order.map((id, position) => id === null ? fixedManual.get(position) : typeof id === "string" ? id : route.segments[id]).join(" → "));
     }
     if (!state.error) lastPhase = state.phase;
-    const cueId = order[state.index];
+    const entry = order[state.index];
+    const plan = editor.plan(order, state.index);
+    // Older Chapter 2 files omit Prepare for Vice City. Never advance out of Checking Out on its own title.
+    if (["Checking Out", "Welcome To Vice City"].includes(plan.next) && (state.name || "").trim().toLowerCase() !== plan.name.toLowerCase()) {
+      plan.name = state.name;
+      delete plan.start;
+    }
+    const hasEnd = typeof plan.end === "number";
+    const cueId = hasEnd ? plan.end : plan.start ?? null;
     const cue = cues[cueId];
     const activeScan = state.ready && Boolean(cue);
-    if (!state.error && (cueId !== 0 || state.phase === "NotRunning")) cashSeen = false;
+    if (!state.error && (plan.end !== "cashSkip" || state.phase === "NotRunning")) cashSeen = false;
     if (!state.error && (state.index !== primedPosition || ["NotRunning", "Ended"].includes(state.phase))) {
       primedPosition = undefined;
     }
-    const watchingPrologue = route.prologueSequence && state.ready && cueId === 0;
+    const watchingPrologue = route.prologueSequence && state.ready && plan.end === "cashSkip";
     debug("LiveSplit", state.error ? [state.error, state.detail].filter(Boolean).join(" ")
       : `${state.phase} · ${state.index < 0 ? "no active split" : "position " + (state.index + 1)}${cue ? " · " + cue[0] : ""}`,
       {changeOnly: true});
     const chapterStart = activeProfile === "chapter2" && state.phase === "NotRunning" && autoStart.checked;
-    const transition = activeProfile === "multi" && state.ready && state.index === order.length;
+    const transition = activeProfile === "multi" && state.ready && state.index === order.length - profile.chapter2Order.length;
     if (!state.error && (chapterStart || transition)) {
       $("status").textContent = "Watching for Map updated";
       const source = obs ? await obsFrame(obs, obsSource) : video;
@@ -291,6 +299,12 @@ async function scan(run) {
       : cueId === 2 && gearTruck.checked
         ? {region: "truck", scale: 1, headers: {"X-Gear-Up": "truck"}, label: "Get in Cal's truck"}
         : null;
+    const backups = backupCue ? [backupCue] : [];
+    if (hasEnd && plan.start != null) {
+      const [label, region] = cues[plan.start];
+      backups.push({label, region, scale: ["tourist", "mission_title"].includes(region) ? 3 : 1,
+        target: "/scan/" + state.index + "/" + plan.start});
+    }
     const prime = route.primingCues?.[cue?.[1]];
     const watchingPrime = prime && state.index !== primedPosition;
     const cueName = watchingPrime ? prime[1]
@@ -301,16 +315,17 @@ async function scan(run) {
     const singleMatch = firstDetection.checked;
     const scanKey = `${target}:${captureRegion}`;
     if (scanKey !== previousTarget) previousMatch = false;
-    if (scanKey !== previousTarget || !backupCue || !canConfirm) previousBackupMatch = false;
+    if (scanKey !== previousTarget || !backups.length || !canConfirm) previousBackupMatch = false;
     previousTarget = scanKey;
     $("status").textContent = state.error ? "Preview only · " + state.error
       : activeProfile === "chapter2" && state.phase === "NotRunning" ? "Start Chapter 2 manually in LiveSplit"
       : watchingSkip ? "Watching for the Skip prompt"
       : state.phase !== "Running" ? "Preview only · waiting for LiveSplit to start or resume."
-      : !cue ? "Split manually · " + (fixedManual.get(state.index) || state.name || profile.manual[state.index - order.length]?.[0] || "active split")
-      : watchingPrologue ? (cashSeen ? "Prologue · watching for Skip or the Gone Fishing title" : "Prologue · watching for Grab the cash or the Gone Fishing title")
-      : "Watching for " + cueName;
-    if (activeProfile === "chapter2" || (!cue && state.phase === "Running")) {
+      : !cue && !watchingPrologue ? "Split manually · " + (plan.name || fixedManual.get(state.index) || entry || state.name || profile.manual[state.index - order.length]?.[0] || "active split")
+      : watchingPrologue ? "Prologue · watching for " + (cashSeen ? "Skip" : "Grab the cash") + (cue ? " or " + cue[0] : "")
+      : (hasEnd ? plan.name + " end" : plan.next + " start") + " · " + cueName
+        + (hasEnd && plan.start != null ? " or " + plan.next + " start" : "");
+    if (!cue && !watchingPrologue && (activeProfile === "chapter2" || state.phase === "Running")) {
       previousMatch = false;
       await waitForNextScan(passStartedAt, {active: false, fast: false});
       continue;
@@ -353,12 +368,16 @@ async function scan(run) {
           debug("Prologue", "Grab the cash matched. Waiting for the next Skip prompt.");
         }
       }
+      if (watchingPrologue && !cue) {
+        await waitForNextScan(passStartedAt, {active: true, fast: cashSeen});
+        continue;
+      }
       const region = regions[captureRegion];
       if (!region) throw Error("The companion server and page are out of sync. Restart Start.cmd and refresh.");
       const [x,y,w,h] = region;
       debug("Frame", `${width} × ${height} · ${captureRegion} crop at ${Math.round(x*width)}, ${Math.round(y*height)} · ${Math.round(w*width)} × ${Math.round(h*height)}`, {changeOnly: true});
       const filterWhite = watchingSkip || ["phone", "strength", "island", "donnie", "stash", "ammu", "bucked"].includes(captureRegion);
-      const scale = watchingSkip || ["tourist", "mission_title", "retirement"].includes(captureRegion) ? 3
+      const scale = watchingSkip || ["tourist", "mission_title", "retirement", "pendant"].includes(captureRegion) ? 3
         : filterWhite || watchingPrime || ["leave", "boutique", "marina", "sunbelt", "yacht"].includes(captureRegion) ? 2 : 1;
       canvas.width = Math.min(1600, Math.round(width * w * scale));
       canvas.height = Math.round(canvas.width * height * h / (width * w));
@@ -371,7 +390,7 @@ async function scan(run) {
         }
         ctx.putImageData(frame, 0, 0);
       }
-      if ((watchingSkip || (!watchingPrime && !["gone_fishing", "ammu", "leave", "boutique", "strength", "island", "donnie", "stash", "marina", "sunbelt", "yacht", "swamped", "retirement", "tourist", "mission_title", "bucked"].includes(captureRegion)
+      if ((watchingSkip || (!watchingPrime && !["welcome_vice_city", "checking_out", "afternoon_delight", "coffee_choices", "breakfast_run", "slam_dunk", "pendant", "moses", "girls_trip", "gone_fishing", "ammu", "leave", "boutique", "strength", "island", "donnie", "stash", "marina", "sunbelt", "yacht", "swamped", "retirement", "tourist", "mission_title", "bucked"].includes(captureRegion)
           && performance.now() - lastOcrAt < 2000)) && !hasTextLikeDetail()) {
         previousMatch = false;
         if (watchingSkip && startedOnSkip) {
@@ -396,7 +415,11 @@ async function scan(run) {
       if (revision !== routeRevision) continue;
       previousMatch = !watchingSkip && canConfirm && result.match && !result.split;
       let matchedCue = cueName;
-      if (backupCue && canConfirm && !result.match) {
+      const lastBackup = previousBackupMatch;
+      previousBackupMatch = false;
+      for (const backupCue of backups) {
+        if (!canConfirm || result.match) break;
+        const backupTarget = backupCue.target ?? target;
         const [tx, ty, tw, th] = regions[backupCue.region];
         canvas.width = Math.round(width * tw * backupCue.scale);
         canvas.height = Math.round(height * th * backupCue.scale);
@@ -405,19 +428,17 @@ async function scan(run) {
         const backupFrame = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
         if (run !== generation) return;
         if (revision !== routeRevision) continue;
-        const backup = await request(target + (singleMatch || previousBackupMatch ? "/confirm" : ""), {
+        const backup = await request(backupTarget + (singleMatch || lastBackup === backupTarget ? "/confirm" : ""), {
           method: "POST", headers: {...scanHeaders, ...backupCue.headers},
           body: backupFrame, signal: pendingScan.signal
         });
         if (run !== generation) return;
         if (revision !== routeRevision) continue;
-        previousBackupMatch = backup.match && !backup.split;
+        previousBackupMatch = backup.match && !backup.split && backupTarget;
         if (backup.match) {
           result = backup;
           matchedCue = `${backupCue.label} (backup)`;
         }
-      } else {
-        previousBackupMatch = false;
       }
       if (watchingPrime && state.ready && result.match) {
         primedPosition = state.index;

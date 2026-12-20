@@ -19,32 +19,63 @@ CUES = [
     ("Home Sweet Home title", "mission_title"),
     ("Discharge Time title", "mission_title"),
     ("Mention Brian's Retirement", "retirement"),
+    ("Girls' Trip title", "girls_trip"),
+    ("Moses title", "moses"),
+    ("Retrieved Boxing Glove Pendant", "pendant"),
+    ("Slam Dunk title", "slam_dunk"),
+    ("Breakfast Run title", "breakfast_run"),
+    ("Bowling Alley / Pawn Shop / Mud Club", "coffee_choices"),
+    ("Afternoon Delight title", "afternoon_delight"),
+    ("Checking Out title", "checking_out"),
+    ("Welcome to Vice City title", "welcome_vice_city"),
 ]
 SEGMENTS = [
     "Prologue", "Gone Fishing", "Gear Up", "Unwanted Attention",
     "Lab Fees", "Pipeworks", "Hey Arnold", "Feng Shui", "Island Dreams", "Coming Home",
     "Clean Up After Donnie", "Buck Me", "Down To Earth", "Clear Skies", "Day Release", "Done Gone",
-    "Recalibration", "Tourist Trap", "Home Sweet Home", "Swamped",
+    "Recalibration", "Tourist Trap", "Home Sweet Home", "Swamped", "Just Moved in", "Girls' Trip", "Overnight Charges", "How Do I Look?", "New Look", "Coffee Break ($15k)", "Prepare for Vice City", "Checking Out",
 ]
+
+# Saved route numbers identify SEGMENTS. Only event values index CUES.
+MISSION_EVENTS = {
+    "Prologue": {"end": "cashSkip"},
+    "Gone Fishing": {"start": 0, "end": 1},
+    "Gear Up": {"end": 2},
+    "Unwanted Attention": {"end": 3},
+    "Lab Fees": {"end": 4},
+    "Pipeworks": {"end": 5},
+    "Hey Arnold": {"end": 6},
+    "Feng Shui": {"end": 7},
+    "Island Dreams": {"end": 8},
+    "Coming Home": {"end": 9},
+    "Clean Up After Donnie": {"end": 10},
+    "Buck Me": {"end": 11},
+    "Down To Earth": {"end": 12},
+    "Clear Skies": {"end": 13},
+    "Swamped": {"start": 14, "end": 19},
+    "Done Gone": {"end": 15},
+    "Tourist Trap": {"start": 16},
+    "Home Sweet Home": {"start": 17},
+    "Discharge Time": {"start": 18},
+    "Just Moved in": {"start": "map"},
+    "Girls' Trip": {"start": 20},
+    "Moses": {"start": 21},
+    "Overnight Charges": {"end": 22},
+    "Slam Dunk": {"start": 23},
+    "Breakfast Run": {"start": 24},
+    "Coffee Break ($15k)": {"end": 25},
+    "Afternoon Delight": {"start": 26},
+    "Checking Out": {"start": 27},
+    "Welcome To Vice City": {"start": 28},
+}
 
 PRIMING_CUES = {
     "island": ("escort", "Escort the bachelor party to the boat"),
     "bucked": ("pack", "Pack Donnie's belongings"),
 }
 
+CHAPTER2_ORDER = [20, 21, "Moses", 22, "Daily Driver", 23, "Slam Dunk", 24, "Breakfast Run", 25, "Afternoon Delight", 26, 27]
 CHAPTER2_MANUAL = [(name, "Manual split") for name in (
-    "Just Moved in",
-    "New Look",
-    "How Do I Look?",
-    "Overnight Charges",
-    "Girls' Trip",
-    "Moses",
-    "Daily Driver",
-    "Slam Dunk",
-    "Breakfast Run",
-    "Coffee Break ($15k)",
-    "Afternoon Delight",
-    "Checking Out",
     "Welcome To Vice City",
 )]
 
@@ -65,6 +96,7 @@ PROFILES = {
     "chapter2": {
         "label": "Chapter 2",
         "order": [],
+        "chapter2Order": CHAPTER2_ORDER,
         "manual": CHAPTER2_MANUAL,
     },
 }
@@ -72,5 +104,6 @@ PROFILES["multi"] = {
     "label": "Multichapter (1 → 2)",
     "order": PROFILES["chapter1"]["order"].copy(),
     "fixedManual": PROFILES["chapter1"]["fixedManual"],
-    "manual": [("Discharge Time", "Map updated")] + CHAPTER2_MANUAL,
+    "chapter2Order": [None, *CHAPTER2_ORDER],
+    "manual": CHAPTER2_MANUAL,
 }
