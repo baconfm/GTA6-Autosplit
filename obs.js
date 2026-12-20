@@ -22,12 +22,13 @@ export async function digest(text) {
   const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return btoa(String.fromCharCode(...new Uint8Array(hash)));
 }
-export async function obsFrame(socket, sourceName, native = false) {
+export async function obsFrame(socket, sourceName, native = false, jpegWidth = 0) {
   const requestId = crypto.randomUUID();
   const reply = obsMessage(socket, 7, requestId);
   socket.send(JSON.stringify({op: 6, d: {requestId, requestType: "GetSourceScreenshot",
-    requestData: {sourceName, imageFormat: "png",
-      ...(native ? {} : {imageWidth: 1600})}}}));
+    requestData: jpegWidth
+      ? {sourceName, imageFormat: "jpg", imageWidth: jpegWidth, imageCompressionQuality: jpegWidth === 1280 ? 90 : 95}
+      : {sourceName, imageFormat: "png", ...(native ? {} : {imageWidth: 1600})}}}));
   const result = await reply;
   if (!result.requestStatus.result) {
     const {code, comment} = result.requestStatus;

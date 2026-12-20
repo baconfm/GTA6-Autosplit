@@ -75,8 +75,25 @@ _GIRLS_TRIP = _template(
 
 def girls_trip_title(frame):
     with Image.open(io.BytesIO(frame)) as image:
-        title = image.convert("L").resize((44, 11), Image.Resampling.BILINEAR)
-    return _similar(title, _GIRLS_TRIP, .74)
+        gray = image.convert("L")
+    title = gray.resize((44, 11), Image.Resampling.BILINEAR)
+    if _similar(title, _GIRLS_TRIP, .74):
+        return True
+    # Allow capture offsets without relaxing the reference score.
+    if title.getextrema()[1] - title.getextrema()[0] < 20:
+        return False
+    padded = Image.new("L", (gray.width + 12, gray.height + 12))
+    padded.paste(gray, (6, 6))
+    for dy in (0, -2, 2, -4, 4, -1, 1, -3, 3):
+        for dx in (0, -2, 2, -4, 4, -1, 1, -3, 3):
+            if not (dx or dy):
+                continue
+            left, top = 6 + dx, 6 + dy
+            patch = padded.resize((44, 11), Image.Resampling.BILINEAR,
+                                  box=(left, top, left + gray.width, top + gray.height))
+            if _similar(patch, _GIRLS_TRIP, .74):
+                return True
+    return False
 
 
 _MAP_UPDATED = _template(

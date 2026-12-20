@@ -185,16 +185,21 @@ $("save-settings").onclick = async () => {
     $("settings-status").textContent = error.message;
   }
 };
-const ACTIVE_SCAN_PERIOD_MS = 100;
-const FAST_SCAN_DELAY_MS = 40;
+const ACTIVE_SCAN_PERIOD_MS = 1000 / 15;
+const FAST_SCAN_PERIOD_MS = 1000 / 30;
+// Keep color-sensitive, OCR and unverified crops lossless.
+const jpegRegions = new Set(["skip", "girls_trip", "moses", "slam_dunk", "breakfast_run",
+  "checking_out", "welcome_vice_city", "swamped", "gone_fishing"]);
+const imageRegions = new Set([...jpegRegions, "coffee_choices", "afternoon_delight"]);
 const IDLE_SCAN_DELAY_MS = 220;
-const MIN_SCAN_DELAY_MS = 10;
+const MIN_SCAN_DELAY_MS = 5;
 
 function waitForNextScan(passStartedAt, {active, fast}) {
   // Count capture, LiveSplit status and OCR toward the normal scan interval.
   // Never overlap passes or try to catch up after a slow frame.
-  const delay = fast ? FAST_SCAN_DELAY_MS
-    : active ? Math.max(MIN_SCAN_DELAY_MS, ACTIVE_SCAN_PERIOD_MS - (performance.now() - passStartedAt))
+  const period = fast ? FAST_SCAN_PERIOD_MS : ACTIVE_SCAN_PERIOD_MS;
+  const delay = active || fast
+    ? Math.max(fast ? 1 : MIN_SCAN_DELAY_MS, period - (performance.now() - passStartedAt))
     : IDLE_SCAN_DELAY_MS;
   return new Promise(resolve => setTimeout(resolve, delay));
 }
@@ -220,11 +225,31 @@ async function scan(run) {
   let lastPhase;
   let lastOcrAt = -Infinity;
   let lastRawAt = -Infinity;
+  let cachedStatus;
+  let jpegSupported = true;
+  async function captureFrame(jpegWidth) {
+    if (!obs) return video;
+    if (!jpegWidth || !jpegSupported) return obsFrame(obs, obsSource);
+    const socket = obs;
+    try {
+      return await obsFrame(socket, obsSource, false, jpegWidth);
+    } catch (error) {
+      if (run !== generation || socket !== obs) throw error;
+      jpegSupported = false;
+      debug("Capture", "OBS JPEG unavailable. Using PNG.");
+      return obsFrame(socket, obsSource);
+    }
+  }
   while (run === generation) {
     const passStartedAt = performance.now();
     const mode = category.value;
     const revisionBeforeStatus = routeRevision;
-    const state = await liveStatus();
+    // After a miss, reuse status briefly. The server rechecks the timer on every hit.
+    const reuse = cachedStatus && cachedStatus.revision === routeRevision && cachedStatus.mode === mode
+      && passStartedAt < cachedStatus.until;
+    const state = reuse ? cachedStatus.state : await liveStatus();
+    const statusUntil = reuse ? cachedStatus.until : passStartedAt + 100;
+    cachedStatus = undefined;
     if (run !== generation) return;
     if (revisionBeforeStatus !== routeRevision) continue;
     showLiveStatus(state);
@@ -271,7 +296,7 @@ async function scan(run) {
     const transition = activeProfile === "multi" && state.ready && state.index === order.length - profile.chapter2Order.length;
     if (!state.error && (chapterStart || transition)) {
       $("status").textContent = "Watching for Map updated";
-      const source = obs ? await obsFrame(obs, obsSource) : video;
+      const source = await captureFrame(1280);
       if (run !== generation) return;
       if (revision !== routeRevision) continue;
       const body = await mapFrame(source);
@@ -289,6 +314,7 @@ async function scan(run) {
         debug("Chapter 2", result.text + (result.started ? " · started" : result.split ? " · split" : " · timer changed"));
       }
       $("ocr").textContent = result.text;
+      if (!result.match) cachedStatus = {state, revision, mode, until: statusUntil};
       await waitForNextScan(passStartedAt, {active: true, fast: true});
       continue;
     }
@@ -334,7 +360,9 @@ async function scan(run) {
       debug("HUD colors", hudColors.value, {changeOnly: true});
       const scanHeaders = {"Content-Type": "image/png", "X-HUD-Colors": hudColors.value};
       if (mode === "auto") scanHeaders["X-Expected-Profile"] = activeProfile;
-      const frameSource = obs ? await obsFrame(obs, obsSource) : video;
+      const useJpeg = jpegRegions.has(captureRegion) && (!watchingPrologue || cashSeen)
+        && backups.every(item => jpegRegions.has(item.region));
+      const frameSource = await captureFrame(useJpeg ? 1600 : 0);
       if (run !== generation) return;
       if (revision !== routeRevision) continue;
       const width = frameSource.videoWidth || frameSource.naturalWidth;
@@ -460,6 +488,9 @@ async function scan(run) {
         startedOnSkip = false;
         debug("Start", "Skip cleared. Autostart is ready again.");
       }
+      if (!result.match && canConfirm && !state.error) {
+        cachedStatus = {state, revision, mode, until: statusUntil};
+      }
       if (result.started) {
         startedOnSkip = true;
         lastPhase = "Running";
@@ -478,7 +509,7 @@ async function scan(run) {
     }
     await waitForNextScan(passStartedAt, {
       active: activeScan,
-      fast: (watchingSkip && !startedOnSkip) || (watchingPrologue && cashSeen)
+      fast: watchingSkip ? !startedOnSkip : activeScan && imageRegions.has(captureRegion)
     });
   }
 }
