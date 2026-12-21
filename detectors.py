@@ -73,11 +73,39 @@ _GIRLS_TRIP = _template(
 )
 
 
+# The title flashes white before settling to pink. Keep both appearances.
+_GIRLS_TRIP_VARIANTS = (
+    _GIRLS_TRIP,
+    _template(
+        "RUVJTEpNTk1MTU1NSExMSkRHS01OTUpGQ0dLTlBQUFBOTEtMTk9OSUZDQkJISUxMTEtOUUxMT01L"
+        "TlBJRkxNSktOR0ZHR0dLT1FRUFFRTE1OTU1PTUhDP0xOTEtRcmlLV19HcnVbR2BNTk5tZkJcQ0xH"
+        "Y3VrRHB1XkpkVFl3bE1PTUhET01MTIKIll5yhlKfipdMjGRQcI+MToFST0tvonhNmYmVUI5udpiQ"
+        "ek5PS0hMSU5QjmpnVXSHVp59nFKOZ1RxlmpIWUlQUFOWWVeYe5hVkHB4kYeBT1BMSUdHT1GPfJht"
+        "dYdVoZuLT41oVlJ+m1dTUE9QVJVYV5ybjVORb3eegFpRTkpIQ0hRUIt1kWtzh1OacY9MjG1KY22S"
+        "YlRRT09Qk1NUk3CPUI9sdYJMVFFMSEdGSk9RYIyFUWRzSYFUgkN2i15Yi4JNUk9OTkp6SU59Un5I"
+        "d1thbUtSTkpHR0xMT1NPTU1RSklISEhMR0hKSElJSU1PTU5NRkFHSkdGSUVGRkVETE5MSkdIT05R"
+        "UlRVUk9QUU1LTVFPUFFPTEtPTUpMTU5OTUxNTk1NTk5OTU1OTUtKSUhRUFBRUVFOTU5NSEZJTElL"
+        "TkxIREpLRkpMTk9MR0lKSkhISUpKSUtLS0tKSQ=="
+    ),
+    _template(
+        "Pj08Ozo7PTw9PTw6Ojs9PD08PDs6Ojo6Ojo5OTg2NTMvNjY1ODc2NTcnFhg9PDs7ODQ2Ozc2NzM0"
+        "Nzo0Nzw6NTU3MzY6ODQ0MzIxLyw0MTExMDM1NyQWGTw7Ojc0TUcuMz4lSk87Kz0wOTJLRic9Ljkw"
+        "QVFGHEZNOCk/Ly9QSjI0IRYZPDo5MFVXZDZCXCluW2koXT01RWFdKlQ3OTBBc0kgaFhnK15AQGph"
+        "Ui4eFhk5OTkvXjcyJ0FcKW1QbCldPDNDZ0AkMS86OTFlMixmTWgrX0BBZlpWLBkWGTY2Ni5eR2Q/"
+        "QV0pcWxcJl48MiZMajI1Nzs7M2QzLmtrXCZeQEFxUjUuGBYZNjU1L1xMYz1CXSlqR2EmXkcnNkJj"
+        "OjY3OToyZDMvY0FeKV9BQFoqMysWGBo1NTQxO15YKjdIJFEsUB9JXjoyWlYvNzY4OjBOLSxMJ0wl"
+        "SjU1RS00JxUYGzU1NTUvKisyKiorKSkpJigpKi4sLTU4Nzc4MisvMCoqKiYpKysqMjQnFRgbNDM0"
+        "MzQ0NTU1NTU1NTY2NjU1NTY2Nzc3Nzc4OTk4OTg5NjU3NzU2NiQWGR0yMjMzMjQzNDMzNDU2NjU1"
+        "NDU1NjY3Nzc2Nzg5OTc3ODg2NTc2NjU1HhYaHg=="
+    ),
+)
+
+
 def girls_trip_title(frame):
     with Image.open(io.BytesIO(frame)) as image:
         gray = image.convert("L")
     title = gray.resize((44, 11), Image.Resampling.BILINEAR)
-    if _similar(title, _GIRLS_TRIP, .74):
+    if any(_similar(title, ref, .74) for ref in _GIRLS_TRIP_VARIANTS):
         return True
     # Allow capture offsets without relaxing the reference score.
     if title.getextrema()[1] - title.getextrema()[0] < 20:
