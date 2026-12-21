@@ -6,7 +6,7 @@ import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from detectors import welcome_vice_city_title, checking_out_title, afternoon_delight_title, coffee_choices, breakfast_run_title, slam_dunk_title, moses_title, girls_trip_title, chapter2_trigger, OBJECTIVE_COLORS, cash_objective, matches, gone_fishing_title, read_boutique, swamped_title, read_leave, read_prompt, skip_prompt, truck_objective
+from detectors import scooter_bros_installed, welcome_vice_city_title, checking_out_title, afternoon_delight_title, coffee_choices, breakfast_run_title, slam_dunk_title, moses_title, girls_trip_title, chapter2_trigger, OBJECTIVE_COLORS, cash_objective, matches, gone_fishing_title, read_boutique, swamped_title, read_leave, read_prompt, skip_prompt, truck_objective
 from route import MISSION_EVENTS, CUES, PRIMING_CUES, PROFILES, SEGMENTS
 
 ROOT = Path(__file__).resolve().parent
@@ -271,6 +271,9 @@ class Handler(BaseHTTPRequestHandler):
             elif CUES[index][1] == "slam_dunk":
                 hit = slam_dunk_title(frame)
                 text = "Slam Dunk title matched" if hit else "Looking for the Slam Dunk title at bottom right."
+            elif CUES[index][1] == "scooter_bros":
+                hit = scooter_bros_installed(frame)
+                text = "Scooter Bros Installed matched" if hit else "Looking for Scooter Bros Installed at bottom right."
             elif CUES[index][1] == "moses":
                 hit = moses_title(frame)
                 text = "Moses title matched" if hit else "Looking for the Moses title at bottom right."

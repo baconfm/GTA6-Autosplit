@@ -190,7 +190,7 @@ const FAST_SCAN_PERIOD_MS = 1000 / 30;
 // Keep color-sensitive, OCR and unverified crops lossless.
 const jpegRegions = new Set(["skip", "girls_trip", "moses", "slam_dunk", "breakfast_run",
   "checking_out", "welcome_vice_city", "swamped", "gone_fishing"]);
-const imageRegions = new Set([...jpegRegions, "coffee_choices", "afternoon_delight"]);
+const imageRegions = new Set([...jpegRegions, "scooter_bros", "coffee_choices", "afternoon_delight"]);
 const IDLE_SCAN_DELAY_MS = 220;
 const MIN_SCAN_DELAY_MS = 5;
 
@@ -418,7 +418,7 @@ async function scan(run) {
         }
         ctx.putImageData(frame, 0, 0);
       }
-      if ((watchingSkip || (!watchingPrime && !["welcome_vice_city", "checking_out", "afternoon_delight", "coffee_choices", "breakfast_run", "slam_dunk", "pendant", "moses", "girls_trip", "gone_fishing", "ammu", "leave", "boutique", "strength", "island", "donnie", "stash", "marina", "sunbelt", "yacht", "swamped", "retirement", "tourist", "mission_title", "bucked"].includes(captureRegion)
+      if ((watchingSkip || (!watchingPrime && !["scooter_bros", "welcome_vice_city", "checking_out", "afternoon_delight", "coffee_choices", "breakfast_run", "slam_dunk", "pendant", "moses", "girls_trip", "gone_fishing", "ammu", "leave", "boutique", "strength", "island", "donnie", "stash", "marina", "sunbelt", "yacht", "swamped", "retirement", "tourist", "mission_title", "bucked"].includes(captureRegion)
           && performance.now() - lastOcrAt < 2000)) && !hasTextLikeDetail()) {
         previousMatch = false;
         if (watchingSkip && startedOnSkip) {

@@ -121,6 +121,36 @@ def _similar(patch, reference, threshold):
     return dot >= threshold * (energy * ref_energy) ** .5
 
 
+_SCOOTER_BROS = _template(
+    "bW1ubm5tbGpqampqampra2trbG1tbW1sa2xtbm5ub3BwcG9ub3BxcG9ubm5ubWxsbGxtbGxtbW5v"
+    "bWtkbWxiamtqampqampra2trbG1tbWtoa2xtbm5ub3BwcHBwbWZjYmRrbW5ubWxsbGxtbGxtbW5v"
+    "bHCxxcuiaGpnZ2lramhpamtqaWpra3+SZGxtbGxubm1tcHBwfMvFyLdzbGtra2tpaWtsamlpbG5v"
+    "aonPXXC9eGmMlHxmbY6QcGRsjJFyZ7LJh2d7mI5qeYeOhXFxfdJqcdqGf4SRc2uOknRlc5GSdGpv"
+    "a3ratI9uWqbHr8Zsu7yzxmG2wrDKdL7WpW7NncGYjt6xjnFyfdqio89srdStcbLBsMttwaqirm1u"
+    "bWF4o8TSaM2FYGtx02lh0obTd1rNgJG2W4LgpLyzisBgbHNxfd2trNB1rKpbbNV7WNCBuseqgWhv"
+    "bImxXlrSfsaJY5h50nNo1YHSfV3QgJTAYH/VeYmCjrplcHNwfdFdWMiXrKhjcNSAXdR+gYar1G9v"
+    "a3TFyMHBapTLwr1oqMzIs2KhycC4bX/VvG2+w86TkLhqcXJvfdfHxcx0qaVnaaDJxrpmsry0tmpt"
+    "bWttfH1sa2t7gmxrZnt9aGtoen5tbmh0emlugXxpcXZscHJxc315dm1pcW9sb2d2fmhpaXt+amxv"
+    "b29vbm5wb29ubGptbGlqb29sa21ubm9qbXBubXBubG5tcHNycnFwcXBvcG5vcG9sbG1sbGxsbW5w"
+)
+_INSTALLED = _template(
+    "c3JvcHFxcG9vb3Bwb3BvbnBvbG5tbWxsbXBycnBxcXFwcHFyc290b3BwcG9vb3BwcHBvb3FwbW5s"
+    "c2tybm9xcnFycnFvcm5ycX+laG9sa25ua2hub3iJbG9taGpmoHOjb25ubW9wb2lnrXFxcIKtbo6W"
+    "nXVtjJiIa6a8hmiPnYtipXGlaXGVmndseJiPu25xcYKtesaIop+BrmqfdJ+zeX6jb7JzpHGmZaWI"
+    "e6tms4qLyG5ycoOreqtnhKRqs6GJaYKna2uJlMV8o3CmY8GemrhyrWpptG1xdIatfKtqhqhyeXK2"
+    "gIOlZougZLB8o3GoY7FnY35otGlnu25ydomsf6ZuiKR9s5mzeny6kYOulcCAnnema5eqpKdpnqak"
+    "wHFzeXh9d313eXlye4R5dXR1d3J8e3RzdnB4cXF/gHJzcXt1dHFzenp7e3p6eXh4d3d3d3d3d3h2"
+    "dnd4dnNzdHR2dXV1dXR0dHR0"
+)
+
+
+def scooter_bros_installed(frame):
+    with Image.open(io.BytesIO(frame)) as image:
+        notice = image.convert("L").resize((57, 22), Image.Resampling.BILINEAR)
+    return (_similar(notice.crop((0, 0, 57, 10)), _SCOOTER_BROS, .65)
+            and _similar(notice.crop((0, 12, 36, 22)), _INSTALLED, .60))
+
+
 def chapter2_trigger(frame):
     with Image.open(io.BytesIO(frame)) as image:
         notice = image.convert("L").resize((58, 10), Image.Resampling.BILINEAR)
