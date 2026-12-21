@@ -172,6 +172,32 @@ _INSTALLED = _template(
 )
 
 
+_CRAWLER = _template(
+    "LiUgVpKJeSIpKUR6JC4qa10qLSskH45jKzNYM5AujCSOU1hlaFZjcSptXViPMR0lLjAof0o5hzUs"
+    "NoYzLC8qZmMqLiopH4IvLCxtcKUpdm1zf4owaViLgXJ9cVhjICUlLzErjzAkhj43hT0fJSwqOowx"
+    "JjGIKYEsJGVeI5QuRKUscJIaaVh4VxxFOlViHyMmKSkjUn58bB6Fl398LigpJE6AfYBNHW8oJkWE"
+    "dI0qJVYgNEshXk0zf32ENkxVIiQlKywsJyYqJCQrLS0sIisrKyYmLycnKCckLCYsKiglKSEqJiQp"
+    "KScpJjAoKSUjKCwtNDg2OTs5Ojc3ODQyMzMyNDQ0MzIyMjIxMjEyMjIyMzIxMTIxMjExMTExMC8t"
+    "Li4s"
+)
+_TO_MOSES = _template(
+    "IiQnKCgnJiYkJCQfGhoYHB4dGRkbHx4WDQ0SJDA5Ozk7OTQ2NSgnHB0qIiYlJCUhJBgaFxonGhgb"
+    "HCAfFQ0MEiUwOT48Ozk0NzYlJSYndj8jJyYmKIImGRdDcxkXGRoeHhQOCxMlKzE7PjQwLzk3JSMk"
+    "Iyd5PiInJyiniB00pYMVRX11MxdPeFcUMnB/UipEeWwzNx9FYWFfcqc3JCcolG96h3F/Moo0Room"
+    "iy9fIohJMYwwgENWPjIgO1BQTGyXLiYoKZQmbE1NgFliHBuHKWuEaCuidHKORVOHdTI5JSYpJj19"
+    "MCcpKSmUJxkZUYBGexwojSs4IHtOjzIlVSE6I2JgNiUoJSpzLicqKSomfiQeHEhuGWqCg08dc3h7"
+    "JE9/f3clZnp8QTktKyIhJSgqKioqIyEZHB0dHx8ZJyQbHBkfFBYpLzMwNTU3NDU9LywqLCsqKyoq"
+    "KiohHhweIB8jGyIjHR4ZDQ0YMD08PThDRUQ+PQ=="
+)
+
+
+def daily_driver_finish(frame):
+    with Image.open(io.BytesIO(frame)) as image:
+        notice = image.convert("L").resize((85, 10), Image.Resampling.BILINEAR)
+    return (_similar(notice.crop((48, 0, 85, 10)), _TO_MOSES, .70)
+            and _similar(notice.crop((0, 4, 48, 10)), _CRAWLER, .60))
+
+
 def scooter_bros_installed(frame):
     with Image.open(io.BytesIO(frame)) as image:
         notice = image.convert("L").resize((57, 22), Image.Resampling.BILINEAR)

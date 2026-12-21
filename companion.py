@@ -6,7 +6,7 @@ import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from detectors import scooter_bros_installed, welcome_vice_city_title, checking_out_title, afternoon_delight_title, coffee_choices, breakfast_run_title, slam_dunk_title, moses_title, girls_trip_title, chapter2_trigger, OBJECTIVE_COLORS, cash_objective, matches, gone_fishing_title, read_boutique, swamped_title, read_leave, read_prompt, skip_prompt, truck_objective
+from detectors import daily_driver_finish, scooter_bros_installed, welcome_vice_city_title, checking_out_title, afternoon_delight_title, coffee_choices, breakfast_run_title, slam_dunk_title, moses_title, girls_trip_title, chapter2_trigger, OBJECTIVE_COLORS, cash_objective, matches, gone_fishing_title, read_boutique, swamped_title, read_leave, read_prompt, skip_prompt, truck_objective
 from route import MISSION_EVENTS, CUES, PRIMING_CUES, PROFILES, SEGMENTS
 
 ROOT = Path(__file__).resolve().parent
@@ -32,7 +32,7 @@ def category_profile(category):
     return None
 
 
-def livesplit(expected=None, *, start=False, detect_category=False, expected_profile=None):
+def livesplit(expected=None, *, expected_name=None, start=False, detect_category=False, expected_profile=None):
     with LOCK, socket.create_connection(("127.0.0.1", LIVE_PORT), timeout=1.5) as conn:
         with conn.makefile("rb") as stream:
             def read(command):
@@ -61,6 +61,7 @@ def livesplit(expected=None, *, start=False, detect_category=False, expected_pro
             name = read("getcurrentsplitname") if phase == "Running" else ""
             ready = 0 <= index < SCAN_POSITIONS and phase == "Running"
             sent = (expected is not None and ready and index == expected
+                    and (not expected_name or name.strip().casefold() == expected_name.casefold())
                     and (not expected_profile or profile == expected_profile))
             if sent:
                 # The next check reads LiveSplit's actual index before sending again.
@@ -271,6 +272,9 @@ class Handler(BaseHTTPRequestHandler):
             elif CUES[index][1] == "slam_dunk":
                 hit = slam_dunk_title(frame)
                 text = "Slam Dunk title matched" if hit else "Looking for the Slam Dunk title at bottom right."
+            elif CUES[index][1] == "daily_driver":
+                hit = daily_driver_finish(frame)
+                text = "Daily Driver handoff matched" if hit else "Looking for '82 Crawler → Moses."
             elif CUES[index][1] == "scooter_bros":
                 hit = scooter_bros_installed(frame)
                 text = "Scooter Bros Installed matched" if hit else "Looking for Scooter Bros Installed at bottom right."
@@ -317,6 +321,8 @@ class Handler(BaseHTTPRequestHandler):
                     hit = matches(text, title)
                     if title == "Home Sweet Home":
                         hit = hit or bool(re.fullmatch(r"home\s+sweet\s+hom[^a-z0-9]*", text.strip(), re.IGNORECASE))
+            if CUES[index][1] == "daily_driver":
+                profile_guard["expected_name"] = "Daily Driver"
             state = livesplit(position, **profile_guard) if hit and route[3] else {}
             self.json({"text": text, "match": hit, **state})
         except (OSError, ValueError, subprocess.SubprocessError) as error:

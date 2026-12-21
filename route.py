@@ -29,12 +29,13 @@ CUES = [
     ("Checking Out title", "checking_out"),
     ("Welcome to Vice City title", "welcome_vice_city"),
     ("Scooter Bros Installed", "scooter_bros"),
+    ("'82 Crawler → Moses", "daily_driver"),
 ]
 SEGMENTS = [
     "Prologue", "Gone Fishing", "Gear Up", "Unwanted Attention",
     "Lab Fees", "Pipeworks", "Hey Arnold", "Feng Shui", "Island Dreams", "Coming Home",
     "Clean Up After Donnie", "Buck Me", "Down To Earth", "Clear Skies", "Day Release", "Done Gone",
-    "Recalibration", "Tourist Trap", "Home Sweet Home", "Swamped", "Just Moved in", "Girls' Trip", "Overnight Charges", "How Do I Look?", "New Look", "Coffee Break ($15k)", "Prepare for Vice City", "Checking Out", "Moses",
+    "Recalibration", "Tourist Trap", "Home Sweet Home", "Swamped", "Just Moved in", "Girls' Trip", "Overnight Charges", "How Do I Look?", "New Look", "Coffee Break ($15k)", "Prepare for Vice City", "Checking Out", "Moses", "Daily Driver",
 ]
 
 # Saved route numbers identify SEGMENTS. Only event values index CUES.
@@ -61,6 +62,7 @@ MISSION_EVENTS = {
     "Just Moved in": {"start": "map"},
     "Girls' Trip": {"start": 20},
     "Moses": {"start": 21, "end": 29},
+    "Daily Driver": {"end": 30},
     "Overnight Charges": {"end": 22},
     "Slam Dunk": {"start": 23},
     "Breakfast Run": {"start": 24},
@@ -75,7 +77,7 @@ PRIMING_CUES = {
     "bucked": ("pack", "Pack Donnie's belongings"),
 }
 
-CHAPTER2_ORDER = [20, 21, 28, 22, "Daily Driver", 23, "Slam Dunk", 24, "Breakfast Run", 25, "Afternoon Delight", 26, 27]
+CHAPTER2_ORDER = [20, 21, 28, 22, 29, 23, "Slam Dunk", 24, "Breakfast Run", 25, "Afternoon Delight", 26, 27]
 CHAPTER2_MANUAL = [(name, "Manual split") for name in (
     "Welcome To Vice City",
 )]
