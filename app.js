@@ -240,7 +240,9 @@ async function scan(run) {
       return obsFrame(socket, obsSource);
     }
   }
+  let lastErrorAt = -Infinity;
   while (run === generation) {
+    try {
     const passStartedAt = performance.now();
     const mode = category.value;
     const revisionBeforeStatus = routeRevision;
@@ -511,6 +513,17 @@ async function scan(run) {
       active: activeScan,
       fast: watchingSkip ? !startedOnSkip : activeScan && imageRegions.has(captureRegion)
     });
+    } catch (error) {
+      // One slow or failed request must not end a run. A lost capture still disarms.
+      if (run !== generation) return;
+      if (obs && obs.readyState !== WebSocket.OPEN) throw error;
+      previousMatch = previousBackupMatch = false;
+      cachedStatus = undefined;
+      $("status").textContent = "Retrying · " + error.message;
+      if (performance.now() - lastErrorAt > 5000) debug("Capture", "Scan failed, retrying. " + error.message);
+      lastErrorAt = performance.now();
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
   }
 }
 $("start").onclick = async () => {
