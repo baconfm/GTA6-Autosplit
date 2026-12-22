@@ -16,6 +16,7 @@ const route = await request("/cues").catch(error => {
 const {cues} = route;
 const autoStart = $("auto-start");
 const firstDetection = $("first-detection");
+const recoverMissed = $("recover-missed");
 const gearTruck = $("gear-truck");
 const hudColors = $("hud-colors");
 if (!route.autoStart) {
@@ -25,6 +26,64 @@ if (!route.autoStart) {
 }
 debug("Setup", `Loaded ${cues.length} automatic cues.`);
 let stream, obs, obsSource, generation = 0, pendingScan;
+
+// Browsers slow page timers to about one per second in a hidden tab. Worker timers keep their pace.
+const waiting = new Map();
+let waitId = 0;
+let timerWorker;
+try {
+  timerWorker = new Worker(URL.createObjectURL(new Blob(
+    ["onmessage = ({data: [id, ms]}) => setTimeout(() => postMessage(id), ms);"], {type: "text/javascript"})));
+  timerWorker.onmessage = ({data}) => {
+    waiting.get(data)?.();
+    waiting.delete(data);
+  };
+  timerWorker.onerror = () => {
+    timerWorker = undefined;
+    debug("Setup", "Background timer unavailable. Keep this window visible during runs.");
+    for (const resolve of waiting.values()) resolve();
+    waiting.clear();
+  };
+} catch {
+  timerWorker = undefined;
+  debug("Setup", "Background timer unavailable. Keep this window visible during runs.");
+}
+function wait(ms) {
+  return new Promise(resolve => {
+    if (!timerWorker) return void setTimeout(resolve, ms);
+    waiting.set(++waitId, resolve);
+    timerWorker.postMessage([waitId, ms]);
+  });
+}
+
+// canvas.toBlob also waits about a second in a hidden tab, so encode directly.
+function canvasPng() {
+  const data = atob(canvas.toDataURL("image/png").split(",")[1]);
+  return new Blob([Uint8Array.from(data, letter => letter.charCodeAt(0))], {type: "image/png"});
+}
+
+let audio;
+function prepareSound() {
+  // Browsers only allow sound after a click, so call this from the arm buttons.
+  try {
+    audio ??= new AudioContext();
+    void audio.resume().catch(() => {});
+  } catch {
+    debug("Setup", "Warning sound unavailable.");
+  }
+}
+function warningSound() {
+  if (audio?.state !== "running") return;
+  for (const [offset, pitch] of [[0, 880], [.2, 660], [.4, 880]]) {
+    const tone = audio.createOscillator();
+    const volume = audio.createGain();
+    tone.frequency.value = pitch;
+    volume.gain.value = .15;
+    tone.connect(volume).connect(audio.destination);
+    tone.start(audio.currentTime + offset);
+    tone.stop(audio.currentTime + offset + .15);
+  }
+}
 function connectionStatus(id, state, message) {
   const indicator = $(id);
   if (indicator.dataset.state === state && indicator.textContent === message) return;
@@ -115,6 +174,8 @@ try {
 autoStart.checked = Boolean(route.autoStart) && (saved?.autoStart ?? true) === true;
 gearTruck.checked = (saved?.gearTruck ?? true) === true;
 firstDetection.checked = (saved?.firstDetection ?? true) === true;
+recoverMissed.checked = Boolean(route.recovery) && (saved?.recoverMissed ?? true) === true;
+recoverMissed.disabled = !route.recovery;
 const category = $("category");
 const profiles = route.profiles;
 const orders = {lucia: saved?.missionOrder, chapter1: saved?.chapter1MissionOrder,
@@ -175,7 +236,7 @@ $("save-settings").onclick = async () => {
       body: JSON.stringify({
         obsUrl: $("obs-url").value, obsSource: $("obs-source").value, autoStart: $("auto-start").checked,
         profile: category.value, hudColors: hudColors.value, gearTruck: gearTruck.checked,
-        firstDetection: firstDetection.checked
+        firstDetection: firstDetection.checked, recoverMissed: recoverMissed.checked
       })
     });
     $("settings-status").textContent = "Saved to settings.json.";
@@ -201,7 +262,50 @@ function waitForNextScan(passStartedAt, {active, fast}) {
   const delay = active || fast
     ? Math.max(fast ? 1 : MIN_SCAN_DELAY_MS, period - (performance.now() - passStartedAt))
     : IDLE_SCAN_DELAY_MS;
-  return new Promise(resolve => setTimeout(resolve, delay));
+  return wait(delay);
+}
+
+// Only cues that belong to one mission may skip ahead. Caller names, rent, workouts and cash can repeat.
+const recoveryRegions = new Set(["ammu", "stash", "marina", "yacht", "swamped", "retirement", "bucked", "tourist",
+  "mission_title", "girls_trip", "moses", "scooter_bros", "pendant", "daily_driver", "slam_dunk", "breakfast_run",
+  "afternoon_delight", "checking_out", "welcome_vice_city"]);
+// These rows are missing or renamed in some split files, so the server checks their name before splitting.
+const namedRows = new Set(["Daily Driver", "Prepare for Vice City", "Checking Out"]);
+const RECOVERY_PERIOD_MS = 400;
+const RECOVERY_CONFIRM_MS = 300;
+const RECOVERY_LOOKAHEAD = 3;
+
+function recoveryTargets(order, position) {
+  const targets = [];
+  for (let row = position + 1; row < order.length && targets.length < RECOVERY_LOOKAHEAD; row++) {
+    const {name, end, start} = editor.plan(order, row);
+    const cueId = [end, start].find(id => typeof id === "number" && recoveryRegions.has(cues[id][1]));
+    if (cueId !== undefined) targets.push({row, name, cueId, region: cues[cueId][1]});
+  }
+  return targets;
+}
+
+const whiteTextRegions = new Set(["phone", "strength", "island", "donnie", "stash", "ammu", "bucked"]);
+function drawCrop(source, region, {scale, filterWhite}) {
+  const width = source.videoWidth || source.naturalWidth;
+  const height = source.videoHeight || source.naturalHeight;
+  const [x, y, w, h] = regions[region];
+  canvas.width = Math.min(1600, Math.round(width * w * scale));
+  canvas.height = Math.round(canvas.width * height * h / (width * w));
+  ctx.drawImage(source, x * width, y * height, w * width, h * height, 0, 0, canvas.width, canvas.height);
+  if (!filterWhite) return;
+  const frame = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  for (let i = 0; i < frame.data.length; i += 4) {
+    const value = Math.min(frame.data[i], frame.data[i+1], frame.data[i+2]) >= 175 ? 0 : 255;
+    frame.data[i] = frame.data[i+1] = frame.data[i+2] = value;
+  }
+  ctx.putImageData(frame, 0, 0);
+}
+function cropSettings(region) {
+  const filterWhite = whiteTextRegions.has(region);
+  const scale = ["tourist", "mission_title", "retirement", "pendant", "skip"].includes(region) ? 3
+    : filterWhite || ["leave", "boutique", "marina", "sunbelt", "yacht"].includes(region) ? 2 : 1;
+  return {scale, filterWhite};
 }
 
 function mapFrame(source) {
@@ -211,7 +315,7 @@ function mapFrame(source) {
   canvas.height = 40;
   ctx.drawImage(source, 2224 * width / 2560, 368 * height / 1440,
     232 * width / 2560, 40 * height / 1440, 0, 0, 232, 40);
-  return new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+  return canvasPng();
 }
 
 async function scan(run) {
@@ -239,6 +343,64 @@ async function scan(run) {
       debug("Capture", "OBS JPEG unavailable. Using PNG.");
       return obsFrame(socket, obsSource);
     }
+  }
+  let lastRecoveryAt = -Infinity;
+  let recoveryTurn = 0;
+  let recoveryHit;
+  const blockedRecovery = new Set();
+  function nextRecovery(state, order) {
+    const now = performance.now();
+    if (!recoverMissed.checked || !state.ready || cashSeen) {
+      recoveryHit = undefined;
+      return;
+    }
+    if (recoveryHit?.position !== state.index || recoveryHit.revision !== routeRevision) recoveryHit = undefined;
+    // See the cue twice, a moment apart, before skipping anything.
+    if (recoveryHit) return now - recoveryHit.at >= RECOVERY_CONFIRM_MS ? recoveryHit.target : undefined;
+    if (now - lastRecoveryAt < RECOVERY_PERIOD_MS) return;
+    const targets = recoveryTargets(order, state.index)
+      .filter(target => !blockedRecovery.has(`${state.index}:${target.row}`));
+    return targets[recoveryTurn++ % targets.length];
+  }
+  // Returns true when the pass must be abandoned because the timer or route changed.
+  async function recover(target, state, order, revision, source) {
+    const stale = () => run !== generation || revision !== routeRevision;
+    const confirming = recoveryHit !== undefined;
+    source ??= await captureFrame(jpegRegions.has(target.region) ? 1600 : 0);
+    if (stale()) return true;
+    drawCrop(source, target.region, cropSettings(target.region));
+    const body = canvasPng();
+    const headers = {"Content-Type": "image/png", "X-HUD-Colors": hudColors.value};
+    if (category.value === "auto") headers["X-Expected-Profile"] = activeProfile;
+    if (namedRows.has(target.name)) headers["X-Expected-Split"] = target.name;
+    pendingScan = new AbortController();
+    let result;
+    try {
+      result = await request(`/scan/recover/${state.index}/${target.row}/${target.cueId}${confirming ? "/confirm" : ""}`,
+        {method: "POST", headers, body, signal: pendingScan.signal});
+    } finally {
+      lastRecoveryAt = performance.now();
+      recoveryHit = undefined;
+    }
+    if (stale()) return true;
+    if (!result.match) return false;
+    if (result.blocked) {
+      blockedRecovery.add(`${state.index}:${target.row}`);
+      debug("Recovery", `${cues[target.cueId][0]} seen, but LiveSplit has no "${target.name}" row there. Nothing was changed.`);
+      return true;
+    }
+    if (!result.split) {
+      recoveryHit = {position: state.index, revision, target, at: performance.now()};
+      return false;
+    }
+    const missed = [];
+    for (let row = state.index; row < target.row; row++) missed.push(editor.plan(order, row).name);
+    warningSound();
+    cashSeen = previousMatch = previousBackupMatch = false;
+    primedPosition = undefined;
+    $("status").textContent = `Missed split skipped · ${missed.join(", ")}`;
+    debug("Recovery", `${cues[target.cueId][0]} matched. Skipped ${missed.join(", ")} and split ${target.name}.`);
+    return true;
   }
   let lastErrorAt = -Infinity;
   while (run === generation) {
@@ -275,12 +437,15 @@ async function scan(run) {
       debug("Route", order.map((id, position) => id === null ? fixedManual.get(position) : typeof id === "string" ? id : route.segments[id]).join(" → "));
     }
     if (!state.error) lastPhase = state.phase;
+    if (state.phase === "NotRunning") blockedRecovery.clear();
     const entry = order[state.index];
     const plan = editor.plan(order, state.index);
+    let wrongRow = false;
     // Older Chapter 2 files omit Prepare for Vice City. Never advance out of Checking Out on its own title.
     if (["Checking Out", "Welcome To Vice City"].includes(plan.next) && (state.name || "").trim().toLowerCase() !== plan.name.toLowerCase()) {
       plan.name = state.name;
       delete plan.start;
+      wrongRow = true;
     }
     const hasEnd = typeof plan.end === "number";
     const cueId = hasEnd ? plan.end : plan.start ?? null;
@@ -297,6 +462,8 @@ async function scan(run) {
     const chapterStart = activeProfile === "chapter2" && state.phase === "NotRunning" && autoStart.checked;
     const transition = activeProfile === "multi" && state.ready && state.index === order.length - profile.chapter2Order.length;
     if (!state.error && (chapterStart || transition)) {
+      const later = nextRecovery(state, order);
+      if (later && await recover(later, state, order, revision)) continue;
       $("status").textContent = "Watching for Map updated";
       const source = await captureFrame(1280);
       if (run !== generation) return;
@@ -355,6 +522,8 @@ async function scan(run) {
         + (hasEnd && plan.start != null ? " or " + plan.next + " start" : "");
     if (!cue && !watchingPrologue && (activeProfile === "chapter2" || state.phase === "Running")) {
       previousMatch = false;
+      const later = (obs || video.videoWidth) && !wrongRow ? nextRecovery(state, order) : undefined;
+      if (later && await recover(later, state, order, revision)) continue;
       await waitForNextScan(passStartedAt, {active: false, fast: false});
       continue;
     }
@@ -364,11 +533,15 @@ async function scan(run) {
       if (mode === "auto") scanHeaders["X-Expected-Profile"] = activeProfile;
       const useJpeg = jpegRegions.has(captureRegion) && (!watchingPrologue || cashSeen)
         && backups.every(item => jpegRegions.has(item.region));
+      const later = watchingSkip || wrongRow ? undefined : nextRecovery(state, order);
       const frameSource = await captureFrame(useJpeg ? 1600 : 0);
       if (run !== generation) return;
       if (revision !== routeRevision) continue;
       const width = frameSource.videoWidth || frameSource.naturalWidth;
       const height = frameSource.videoHeight || frameSource.naturalHeight;
+      // A lossless frame suits every cue. A JPEG frame only suits the regions checked with it.
+      if (later && await recover(later, state, order, revision,
+          useJpeg && !jpegRegions.has(later.region) ? undefined : frameSource)) continue;
       if (watchingPrologue) {
         const [x, y, w, h] = regions[cashSeen ? "skip" : "cash"];
         const scale = cashSeen ? 3 : 1;
@@ -377,9 +550,7 @@ async function scan(run) {
         canvas.height = Math.round(height * h * scale);
         ctx.drawImage(frameSource, x * width, y * height, w * width, h * height,
           0, 0, canvas.width, canvas.height);
-        const frame = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
-        if (run !== generation) return;
-        if (revision !== routeRevision) continue;
+        const frame = canvasPng();
         pendingScan = new AbortController();
         const path = cashSeen ? `/scan/prologue/skip/${state.index}` : "/scan/prologue/cash";
         const result = await request(path, {
@@ -406,20 +577,8 @@ async function scan(run) {
       if (!region) throw Error("The companion server and page are out of sync. Restart Start.cmd and refresh.");
       const [x,y,w,h] = region;
       debug("Frame", `${width} × ${height} · ${captureRegion} crop at ${Math.round(x*width)}, ${Math.round(y*height)} · ${Math.round(w*width)} × ${Math.round(h*height)}`, {changeOnly: true});
-      const filterWhite = watchingSkip || ["phone", "strength", "island", "donnie", "stash", "ammu", "bucked"].includes(captureRegion);
-      const scale = watchingSkip || ["tourist", "mission_title", "retirement", "pendant"].includes(captureRegion) ? 3
-        : filterWhite || watchingPrime || ["leave", "boutique", "marina", "sunbelt", "yacht"].includes(captureRegion) ? 2 : 1;
-      canvas.width = Math.min(1600, Math.round(width * w * scale));
-      canvas.height = Math.round(canvas.width * height * h / (width * w));
-      ctx.drawImage(frameSource, x*width, y*height, w*width, h*height, 0, 0, canvas.width, canvas.height);
-      if (filterWhite) {
-        const frame = ctx.getImageData(0, 0, canvas.width, canvas.height);
-        for (let i = 0; i < frame.data.length; i += 4) {
-          const value = Math.min(frame.data[i], frame.data[i+1], frame.data[i+2]) >= 175 ? 0 : 255;
-          frame.data[i] = frame.data[i+1] = frame.data[i+2] = value;
-        }
-        ctx.putImageData(frame, 0, 0);
-      }
+      drawCrop(frameSource, captureRegion, watchingSkip ? {scale: 3, filterWhite: true}
+        : watchingPrime ? {scale: 2, filterWhite: false} : cropSettings(captureRegion));
       if ((watchingSkip || (!watchingPrime && !["daily_driver", "scooter_bros", "welcome_vice_city", "checking_out", "afternoon_delight", "coffee_choices", "breakfast_run", "slam_dunk", "pendant", "moses", "girls_trip", "gone_fishing", "ammu", "leave", "boutique", "strength", "island", "donnie", "stash", "marina", "sunbelt", "yacht", "swamped", "retirement", "tourist", "mission_title", "bucked"].includes(captureRegion)
           && performance.now() - lastOcrAt < 2000)) && !hasTextLikeDetail()) {
         previousMatch = false;
@@ -433,9 +592,7 @@ async function scan(run) {
         continue;
       }
       lastOcrAt = performance.now();
-      const frame = await new Promise(resolve => canvas.toBlob(resolve,"image/png"));
-      if (run !== generation) return;
-      if (revision !== routeRevision) continue;
+      const frame = canvasPng();
       pendingScan = new AbortController();
       const confirm = canConfirm && (singleMatch || watchingSkip || cueId === 0 || cueId === 1 || previousMatch);
       let result = await request(target + (confirm ? "/confirm" : ""), {
@@ -455,9 +612,7 @@ async function scan(run) {
         canvas.height = Math.round(height * th * backupCue.scale);
         ctx.drawImage(frameSource, tx * width, ty * height, tw * width, th * height,
           0, 0, canvas.width, canvas.height);
-        const backupFrame = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
-        if (run !== generation) return;
-        if (revision !== routeRevision) continue;
+        const backupFrame = canvasPng();
         const backup = await request(backupTarget + (singleMatch || lastBackup === backupTarget ? "/confirm" : ""), {
           method: "POST", headers: {...scanHeaders, ...backupCue.headers},
           body: backupFrame, signal: pendingScan.signal
@@ -522,11 +677,12 @@ async function scan(run) {
       $("status").textContent = "Retrying · " + error.message;
       if (performance.now() - lastErrorAt > 5000) debug("Capture", "Scan failed, retrying. " + error.message);
       lastErrorAt = performance.now();
-      await new Promise(resolve => setTimeout(resolve, 250));
+      await wait(250);
     }
   }
 }
 $("start").onclick = async () => {
+  prepareSound();
   $("start").disabled = true;
   $("connect").disabled = true;
   const run = ++generation;
@@ -556,6 +712,7 @@ $("start").onclick = async () => {
   }
 };
 $("connect").onclick = async () => {
+  prepareSound();
   obsSource = $("obs-source").value.trim();
   if (!obsSource) {
     $("status").textContent = "Enter the exact OBS source name.";

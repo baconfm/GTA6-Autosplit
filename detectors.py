@@ -42,10 +42,31 @@ def normalize(text):
     return re.sub(r"[^a-z0-9 ]", " ", text.lower().replace("'", "").replace("’", ""))
 
 
-def matches(text, cue):
-    if cue == "Leave When Ready" and " ".join(normalize(text).split()) == "leayebwhen ready":
+def allowed_misreads(cue):
+    # Short cues must be exact. A long cue can absorb up to three wrong letters.
+    size = len(cue)
+    return 0 if size < 11 else 1 if size < 16 else 2 if size < 28 else 3
+
+
+def matches(text, cue, *, whole=False):
+    """Find the cue in OCR text, starting and ending on a word boundary, despite a few misread letters."""
+    text, cue = (" ".join(normalize(value).split()) for value in (text, cue))
+    if not cue:
+        return False
+    if (text == cue) if whole else f" {cue} " in f" {text} ":
         return True
-    return " " + " ".join(normalize(cue).split()) + " " in " " + " ".join(normalize(text).split()) + " "
+    limit = allowed_misreads(cue)
+    if not limit:
+        return False
+    # Edit distance where a match may begin at any word (or only at the start for whole text).
+    worst = len(cue) + 1
+    row = [0 if not at or (not whole and text[at - 1] == " ") else worst for at in range(len(text) + 1)]
+    for count, letter in enumerate(cue, 1):
+        previous, row = row, [row[0] + 1]
+        for at, other in enumerate(text, 1):
+            row.append(min(previous[at - 1] + (letter != other), previous[at] + 1, row[at - 1] + 1))
+    ends = [len(text)] if whole else [at for at in range(1, len(text) + 1) if at == len(text) or text[at] == " "]
+    return any(row[at] <= limit for at in ends)
 
 
 # Small luminance templates from the Chapter 2 opening. Centering and
@@ -324,7 +345,52 @@ def coffee_choices(frame):
     return hits >= 2
 
 
+def without_specks(mask):
+    """Drop marks that touch the crop edge or are much shorter than the lettering."""
+    width, height = mask.size
+    pixels = bytearray(mask.tobytes())
+    parts = []
+    for first in range(len(pixels)):
+        if not pixels[first]:
+            continue
+        pixels[first] = 0
+        part, stack = [], [first]
+        while stack:
+            at = stack.pop()
+            part.append(at)
+            x, y = at % width, at // width
+            for ny in range(max(0, y - 1), min(height, y + 2)):
+                for nx in range(max(0, x - 1), min(width, x + 2)):
+                    near = ny * width + nx
+                    if pixels[near]:
+                        pixels[near] = 0
+                        stack.append(near)
+        xs, ys = [at % width for at in part], [at // width for at in part]
+        if min(xs) and min(ys) and max(xs) < width - 1 and max(ys) < height - 1:
+            parts.append((max(ys) - min(ys) + 1, part))
+    if parts:
+        tallest = max(size for size, _ in parts)
+        for size, part in parts:
+            if size >= .4 * tallest:
+                for at in part:
+                    pixels[at] = 255
+    return Image.frombytes("L", mask.size, bytes(pixels))
+
+
+def either_mask(mask, matcher):
+    # A stray bright pixel stretches the bounding box, so retry once without specks.
+    if matcher(mask):
+        return True
+    # Lettering never fills half the crop. Skip blank and washed-out frames.
+    lit = mask.width * mask.height - mask.histogram()[0]
+    return 0 < lit * 2 < mask.width * mask.height and matcher(without_specks(mask))
+
+
 def title_mask_matches(mask, columns, references, *, max_width=.90):
+    return either_mask(mask, lambda m: _title_mask_matches(m, columns, references, max_width))
+
+
+def _title_mask_matches(mask, columns, references, max_width):
     box = mask.getbbox()
     if not box:
         return False
@@ -369,7 +435,7 @@ def objective_masks(frame, *, cash=False, color="auto"):
 
 
 def truck_objective(frame, color="auto"):
-    return any(truck_mask_matches(mask) for mask in objective_masks(frame, color=color))
+    return any(either_mask(mask, truck_mask_matches) for mask in objective_masks(frame, color=color))
 
 
 def truck_mask_matches(mask):
@@ -388,7 +454,7 @@ def truck_mask_matches(mask):
 
 
 def cash_objective(frame, color="auto"):
-    return any(cash_mask_matches(mask) for mask in objective_masks(frame, cash=True, color=color))
+    return any(either_mask(mask, cash_mask_matches) for mask in objective_masks(frame, cash=True, color=color))
 
 
 def cash_mask_matches(mask):
@@ -416,6 +482,10 @@ def skip_prompt(frame, *, raw=False):
             )
         else:
             mask = ImageChops.invert(image.convert("L"))
+    return either_mask(mask, skip_mask_matches)
+
+
+def skip_mask_matches(mask):
     box = mask.getbbox()
     if not box:
         return False

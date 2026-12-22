@@ -89,6 +89,8 @@ Enable Split on first detection in Run settings to skip the second match. Multi-
 - If `Start.cmd` reports `No module named 'PIL'`, repeat the Pillow install with the same Python command used above. If OCR fails with a Tesseract error, run the language check and make sure `eng` is listed.
 - If OBS connects but LiveSplit stays in preview or the log reports a TCP timeout, confirm **Control → Start TCP Server** is enabled on port **16834**. A timeout can delay detection. If OBS itself fails to connect, verify port **4455**, the password, and the exact source name.
 - If a cue misses, use your normal LiveSplit split hotkey. Expand **Debug logs** and click **Copy log** to share the recent OBS, LiveSplit, and detection events. Enable **Include raw OCR guesses** before reproducing the miss to log what the detector reads. With OBS connected, click **Save OBS frame** while the cue is on screen to save the source at its native resolution.
+- **Recover after a missed split** is on by default. While a split is active, the companion also watches for the next three distinctive cues in your order. Seeing one twice skips the missed rows in LiveSplit, splits the right one and plays a warning sound. Skipped rows have no time. Turn it off if you do missions in a different order from your split file.
+- The browser can be covered or minimized while armed. Scanning keeps its normal pace.
 - For an `app.js` hotfix, click **Save settings**, close the companion command window and browser tab, and replace `app.js` in the folder beside `Start.cmd`. Double-click `Start.cmd` and reconnect. If you see **HTTP 400** from `/scan/skip`, use the latest full ZIP so the server and page are from the same build.
 
 ## Future cue candidates

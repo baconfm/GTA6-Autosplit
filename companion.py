@@ -3,6 +3,7 @@ import re
 import socket
 import subprocess
 import threading
+import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -17,6 +18,10 @@ CHAPTER_BOUNDARY = len(PROFILES["multi"]["order"]) + len(PROFILES["multi"]["fixe
 SCAN_POSITIONS = max(len(profile["order"]) + len(profile.get("fixedManual", [])) + len(profile.get("chapter2Order", []))
                      for profile in PROFILES.values())
 LOCK = threading.Lock()
+# How long to wait for a split LiveSplit has not confirmed before sending it again.
+SPLIT_CONFIRM_SECONDS = 10
+# (row, time sent) of a split without a confirmed result. Guarded by LOCK.
+unconfirmed_split = None
 
 
 def category_profile(category):
@@ -32,7 +37,9 @@ def category_profile(category):
     return None
 
 
-def livesplit(expected=None, *, expected_name=None, start=False, detect_category=False, expected_profile=None):
+def livesplit(expected=None, *, expected_name=None, start=False, detect_category=False, expected_profile=None,
+              skip_to=None, target_name=None):
+    global unconfirmed_split
     with LOCK, socket.create_connection(("127.0.0.1", LIVE_PORT), timeout=1.5) as conn:
         with conn.makefile("rb") as stream:
             def read(command):
@@ -58,17 +65,44 @@ def livesplit(expected=None, *, expected_name=None, start=False, detect_category
                     raise ValueError("LiveSplit did not start.")
                 return {"started": True}
             index = int(read("getsplitindex"))
+            if unconfirmed_split:
+                row, sent_at = unconfirmed_split
+                if index != row or phase == "NotRunning" or time.monotonic() - sent_at >= SPLIT_CONFIRM_SECONDS:
+                    unconfirmed_split = None
             name = read("getcurrentsplitname") if phase == "Running" else ""
             ready = 0 <= index < SCAN_POSITIONS and phase == "Running"
             sent = (expected is not None and ready and index == expected
+                    and not unconfirmed_split
                     and (not expected_name or name.strip().casefold() == expected_name.casefold())
                     and (not expected_profile or profile == expected_profile))
+            if sent and skip_to is not None:
+                # Skip the missed rows first. A skip is guarded like a split, so a late reply cannot repeat it.
+                while index < skip_to:
+                    unconfirmed_split = (index, time.monotonic())
+                    conn.sendall(b"skipsplit\r\n")
+                    if int(read("getsplitindex")) != index + 1:
+                        raise ValueError("LiveSplit did not skip the missed split.")
+                    unconfirmed_split = None
+                    index += 1
+                name = read("getcurrentsplitname")
+                if target_name and name.strip().casefold() != target_name.casefold():
+                    # The split file has different rows. Put the timer back where it was.
+                    while index > expected:
+                        conn.sendall(b"unsplit\r\n")
+                        if int(read("getsplitindex")) != index - 1:
+                            raise ValueError("LiveSplit did not undo a skipped split.")
+                        index -= 1
+                    return {"phase": phase, "index": index, "name": name, "ready": ready, "split": False,
+                            "blocked": True, "category": category, "profile": profile}
+                expected = skip_to
             if sent:
-                # The next check reads LiveSplit's actual index before sending again.
+                # A frozen LiveSplit can apply this after the reply times out. Do not send it twice.
+                unconfirmed_split = (index, time.monotonic())
                 conn.sendall(b"split\r\n")
                 index = int(read("getsplitindex"))
                 if index != expected + 1:
                     raise ValueError("LiveSplit did not advance. Check the timer before retrying.")
+                unconfirmed_split = None
             return {"phase": phase, "index": index, "name": name, "ready": ready, "split": sent,
                     "category": category, "profile": profile}
 
@@ -99,7 +133,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply((ROOT / self.path[1:]).read_bytes(), "text/javascript; charset=utf-8")
         elif self.path == "/cues":
             self.json({"cues": CUES, "segments": SEGMENTS, "events": MISSION_EVENTS, "profiles": PROFILES,
-                       "autoStart": True, "prologueSequence": True, "primingCues": PRIMING_CUES})
+                       "autoStart": True, "prologueSequence": True, "recovery": True, "primingCues": PRIMING_CUES})
         elif self.path == "/settings":
             try:
                 self.json(json.loads(SETTINGS_FILE.read_text(encoding="utf-8")))
@@ -165,6 +199,10 @@ class Handler(BaseHTTPRequestHandler):
                         if type(data["gearTruck"]) is not bool:
                             raise ValueError("Invalid Gear Up setting.")
                         update["gearTruck"] = data["gearTruck"]
+                    if "recoverMissed" in data:
+                        if type(data["recoverMissed"]) is not bool:
+                            raise ValueError("Invalid missed-split setting.")
+                        update["recoverMissed"] = data["recoverMissed"]
                     if "firstDetection" in data:
                         if type(data["firstDetection"]) is not bool:
                             raise ValueError("Invalid first-detection setting.")
@@ -187,13 +225,17 @@ class Handler(BaseHTTPRequestHandler):
                 self.json({"error": "Could not write settings.json in the companion folder."}, 500)
             return
         route = re.fullmatch(r"/scan/([0-9]{1,2})/([0-9]{1,2})(?:/(confirm))?", self.path)
+        # /scan/recover/<active row>/<later row>/<cue>: skip the missed rows, then split the later one.
+        recover_route = re.fullmatch(r"/scan/recover/([0-9]{1,2})/([0-9]{1,2})/([0-9]{1,2})(?:/(confirm))?", self.path)
         chapter_route = re.fullmatch(r"/scan/chapter2/(start|split)", self.path)
         start_route = self.path in {"/scan/skip", "/scan/skip/confirm"}
         cash_route = self.path == "/scan/prologue/cash"
         prime_route = re.fullmatch(r"/scan/prime/(island|bucked)", self.path)
         prologue_skip = re.fullmatch(r"/scan/prologue/skip/([0-9]{1,2})", self.path)
         valid_split = route and int(route[1]) < SCAN_POSITIONS and int(route[2]) < len(CUES)
-        if not (chapter_route or start_route or cash_route or prime_route or prologue_skip or valid_split):
+        valid_recovery = (recover_route and int(recover_route[1]) < int(recover_route[2]) < SCAN_POSITIONS
+                          and int(recover_route[3]) < len(CUES))
+        if not (valid_recovery or chapter_route or start_route or cash_route or prime_route or prologue_skip or valid_split):
             self.json({"error": "Unknown scan route. Restart Start.cmd from the current folder and refresh the page."}, 400)
             return
         if self.headers.get_content_type() != "image/png":
@@ -243,7 +285,11 @@ class Handler(BaseHTTPRequestHandler):
                 state = livesplit(start=True, **profile_guard) if hit and self.path.endswith("/confirm") else {}
                 self.json({"text": text, "match": hit, **state})
                 return
-            position, index = int(route[1]), int(route[2])
+            if recover_route:
+                position, target, index = (int(recover_route[n]) for n in (1, 2, 3))
+                confirm = recover_route[4]
+            else:
+                position, target, index, confirm = int(route[1]), None, int(route[2]), route[3]
             if index == 0:
                 hit = gone_fishing_title(frame)
                 text = "Prologue fallback matched · Gone Fishing title" if hit else "Looking for the Gone Fishing title at bottom right."
@@ -289,7 +335,7 @@ class Handler(BaseHTTPRequestHandler):
                 text = "Swamped title matched" if hit else "Looking for the Swamped title at bottom right."
             elif CUES[index][1] == "tourist":
                 text = read_prompt(frame, "7")
-                hit = bool(re.fullmatch(r"tourist\s+trap[\W_]*", text.strip(), re.IGNORECASE))
+                hit = matches(text, "Tourist Trap", whole=True)
             elif index == 4 and self.headers.get("X-Lab-Fees") == "boutique":
                 cue = "Dropped that stuff from the boutique"
                 text = read_boutique(frame, cue)
@@ -304,7 +350,8 @@ class Handler(BaseHTTPRequestHandler):
                     text = read_prompt(frame, "6")
                 else:
                     text = read_prompt(frame, "7" if region == "strength" else "11")
-                hit = (bool(re.fullmatch(r"\+\s*\$\s*400\s*[:.]?", text.strip()))
+                # Tesseract can read $ as S and 0 as O. Keep the plus and the 4.
+                hit = (bool(re.fullmatch(r"\+\s*[$S]\s*4[0O]{2}\s*[:.]?", text.strip()))
                        if region == "island" else matches(text, CUES[index][0]))
                 if region == "donnie":
                     hit = text.strip().casefold() == "donnie"
@@ -315,15 +362,19 @@ class Handler(BaseHTTPRequestHandler):
                 if region == "yacht":
                     hit = all(matches(text, phrase) for phrase in ("Kat and", "throwing a party", "yacht"))
                 if region == "bucked":
-                    hit = bool(re.fullmatch(r"Brian\s+Bucked You\s*\$\s*200\s*[.]?", text.strip(), re.IGNORECASE))
+                    amount = re.fullmatch(r"(.+?)\s*[$S]\s*2[0O]{2}\s*[.]?", text.strip(), re.IGNORECASE | re.DOTALL)
+                    hit = bool(amount) and matches(amount[1], "Brian Bucked You", whole=True)
                 if region == "mission_title":
                     title = CUES[index][0].removesuffix(" title")
                     hit = matches(text, title)
                     if title == "Home Sweet Home":
                         hit = hit or bool(re.fullmatch(r"home\s+sweet\s+hom[^a-z0-9]*", text.strip(), re.IGNORECASE))
-            if CUES[index][1] == "daily_driver":
+            if recover_route:
+                target_name = "Daily Driver" if CUES[index][1] == "daily_driver" else self.headers.get("X-Expected-Split")
+                profile_guard.update(skip_to=target, target_name=target_name)
+            elif CUES[index][1] == "daily_driver":
                 profile_guard["expected_name"] = "Daily Driver"
-            state = livesplit(position, **profile_guard) if hit and route[3] else {}
+            state = livesplit(position, **profile_guard) if hit and confirm else {}
             self.json({"text": text, "match": hit, **state})
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             self.json({"error": f"Scan stopped. Check LiveSplit and Tesseract. {error}"}, 503)
